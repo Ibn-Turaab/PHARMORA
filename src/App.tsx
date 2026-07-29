@@ -1,0 +1,4853 @@
+/**
+ * @license
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import React, { useState, useEffect, useRef } from 'react';
+import {
+  MessageSquare,
+  Sparkles,
+  BookOpen,
+  Calculator,
+  Stethoscope,
+  Layers,
+  ArrowRightLeft,
+  Send,
+  Loader2,
+  Trash2,
+  CheckCircle,
+  HelpCircle,
+  AlertTriangle,
+  RotateCcw,
+  BookMarked,
+  Check,
+  ChevronRight,
+  ClipboardList,
+  Copy,
+  PlusCircle,
+  ExternalLink,
+  ChevronDown,
+  Clock,
+  Heart,
+  ChevronUp,
+  Activity,
+  FileText,
+  Timer,
+  Play,
+  Pause,
+  Coffee,
+  Award,
+  Brain,
+  Search,
+  Bookmark,
+  Download,
+  Share2,
+  Plus,
+  ArrowLeft,
+  ArrowRight,
+  RefreshCw,
+  Trophy,
+  Lightbulb,
+  GraduationCap,
+  ShieldAlert,
+  Flame,
+  UserCheck,
+  User,
+  LogIn,
+  LogOut,
+  Lock,
+  Mail
+} from 'lucide-react';
+import { Message, MCQQuestion, QuizData, Flashcard, ClinicalCase, DrugComparison, ComparedDrug, LabValue } from './types';
+import { 
+  REVISION_NOTES, 
+  PAST_EXAMS, 
+  REVISION_MCQS, 
+  DRUG_CHARTS, 
+  MNEMONICS, 
+  OSCE_STATIONS,
+  RevisionNote,
+  PastExamQuestion,
+  OSCEStation,
+  DrugClassification
+} from './revisionData';
+
+// AI Response Renderer Component to cleanly render beautiful structured medical/pharmacy content
+interface AIResponseRendererProps {
+  content: string;
+}
+
+export function AIResponseRenderer({ content }: AIResponseRendererProps) {
+  if (!content) return null;
+
+  const lines = content.split('\n');
+  const elements: React.ReactNode[] = [];
+  
+  let currentListItems: string[] = [];
+  let isCurrentListNumbered = false;
+  let inTable = false;
+  let tableHeaders: string[] = [];
+  let tableRows: string[][] = [];
+
+  const flushList = (key: string) => {
+    if (currentListItems.length > 0) {
+      const listElement = isCurrentListNumbered ? (
+        <ol key={key} className="list-decimal pl-5 space-y-1 my-3 text-slate-700 leading-relaxed text-xs sm:text-sm">
+          {currentListItems.map((item, idx) => (
+            <li key={idx} dangerouslySetInnerHTML={{ __html: formatInlineMarkdown(item) }} />
+          ))}
+        </ol>
+      ) : (
+        <ul key={key} className="list-none pl-1 space-y-1.5 my-3 text-slate-700 leading-relaxed text-xs sm:text-sm">
+          {currentListItems.map((item, idx) => (
+            <li key={idx} className="flex items-start gap-2">
+              <span className="text-teal-600 mt-1 select-none text-[11px]">💊</span>
+              <span dangerouslySetInnerHTML={{ __html: formatInlineMarkdown(item) }} />
+            </li>
+          ))}
+        </ul>
+      );
+      elements.push(listElement);
+      currentListItems = [];
+    }
+  };
+
+  const flushTable = (key: string) => {
+    if (inTable) {
+      if (tableHeaders.length > 0 || tableRows.length > 0) {
+        const tableElement = (
+          <div key={key} className="my-4 overflow-x-auto rounded-xl border border-slate-200 shadow-3xs">
+            <table className="w-full text-xs sm:text-sm text-left border-collapse">
+              <thead>
+                <tr className="bg-slate-100 border-b border-slate-200 text-slate-700 font-bold">
+                  {tableHeaders.map((h, idx) => (
+                    <th key={idx} className="p-3 font-semibold" dangerouslySetInnerHTML={{ __html: formatInlineMarkdown(h) }} />
+                  ))}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200">
+                {tableRows.map((row, rIdx) => (
+                  <tr key={rIdx} className={rIdx % 2 === 0 ? 'bg-white' : 'bg-slate-50/50'}>
+                    {row.map((cell, cIdx) => (
+                      <td key={cIdx} className="p-3 text-slate-650" dangerouslySetInnerHTML={{ __html: formatInlineMarkdown(cell) }} />
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        );
+        elements.push(tableElement);
+      }
+      inTable = false;
+      tableHeaders = [];
+      tableRows = [];
+    }
+  };
+
+  const formatInlineMarkdown = (text: string): string => {
+    return text
+      .replace(/\*\*(.*?)\*\*/g, '<strong class="font-bold text-slate-900">$1</strong>')
+      .replace(/\*(.*?)\*/g, '<em class="italic text-slate-800">$1</em>')
+      .replace(/`(.*?)`/g, '<code class="bg-slate-150 text-indigo-700 px-1 py-0.5 rounded text-xs font-mono">$1</code>');
+  };
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].trim();
+
+    if (!line) {
+      flushList(`list-${i}`);
+      flushTable(`table-${i}`);
+      continue;
+    }
+
+    if (line.startsWith('|')) {
+      flushList(`list-${i}`);
+      inTable = true;
+      const parts = line.split('|').map(p => p.trim()).filter((_, idx, arr) => idx > 0 && idx < arr.length - 1);
+      
+      const isSeparator = parts.every(p => p.startsWith('-'));
+      if (isSeparator) {
+        continue;
+      }
+
+      if (tableHeaders.length === 0) {
+        tableHeaders = parts;
+      } else {
+        tableRows.push(parts);
+      }
+      continue;
+    } else {
+      flushTable(`table-${i}`);
+    }
+
+    if (line.startsWith('#')) {
+      flushList(`list-${i}`);
+      const level = line.match(/^#+/)?.[0].length || 1;
+      const title = line.replace(/^#+\s*/, '');
+      const headingClass = level === 1 
+        ? "text-base sm:text-lg font-bold text-teal-900 mt-4 mb-2 flex items-center gap-2 border-b border-teal-100 pb-1"
+        : level === 2
+          ? "text-sm sm:text-base font-semibold text-teal-850 mt-3.5 mb-1.5 flex items-center gap-1.5"
+          : "text-xs sm:text-sm font-semibold text-slate-800 mt-3 mb-1";
+      
+      let headingIcon = null;
+      const lowerTitle = title.toLowerCase();
+      if (lowerTitle.includes('pharmacology') || lowerTitle.includes('mechanism') || lowerTitle.includes('drug')) {
+        headingIcon = <span className="text-teal-600">💊</span>;
+      } else if (lowerTitle.includes('warning') || lowerTitle.includes('contraindication') || lowerTitle.includes('side effect') || lowerTitle.includes('adverse')) {
+        headingIcon = <span className="text-rose-500">⚠️</span>;
+      } else if (lowerTitle.includes('pearl') || lowerTitle.includes('clinical') || lowerTitle.includes('exam') || lowerTitle.includes('tip')) {
+        headingIcon = <span className="text-amber-500">💡</span>;
+      } else if (lowerTitle.includes('pathophysiology') || lowerTitle.includes('disease') || lowerTitle.includes('diagnosis')) {
+        headingIcon = <span className="text-indigo-500">🧪</span>;
+      } else if (lowerTitle.includes('summary') || lowerTitle.includes('overview') || lowerTitle.includes('revision')) {
+        headingIcon = <span className="text-emerald-500">📚</span>;
+      }
+
+      elements.push(
+        <div key={`heading-${i}`} className={headingClass}>
+          {headingIcon}
+          <span dangerouslySetInnerHTML={{ __html: formatInlineMarkdown(title) }} />
+        </div>
+      );
+      continue;
+    }
+
+    if (line.startsWith('- ') || line.startsWith('* ') || /^\d+\.\s/.test(line)) {
+      const isNumbered = /^\d+\.\s/.test(line);
+      const contentOnly = isNumbered ? line.replace(/^\d+\.\s*/, '') : line.replace(/^[-*]\s*/, '');
+      
+      if (currentListItems.length > 0 && isCurrentListNumbered !== isNumbered) {
+        flushList(`list-change-${i}`);
+      }
+
+      isCurrentListNumbered = isNumbered;
+      currentListItems.push(contentOnly);
+      continue;
+    } else {
+      flushList(`list-no-${i}`);
+    }
+
+    const upperLine = line.toUpperCase();
+    if (
+      upperLine.startsWith('CLINICAL PEARL:') || 
+      upperLine.startsWith('⚠️ WARNING:') || 
+      upperLine.startsWith('WARNING:') ||
+      upperLine.startsWith('EXAM TIP:') ||
+      upperLine.startsWith('CLINICAL TIP:') ||
+      upperLine.startsWith('💡 PEARL:')
+    ) {
+      let titleText = 'Clinical Pearl';
+      let text = line;
+      let calloutIcon = <Lightbulb className="w-5 h-5 text-amber-600" />;
+      let calloutBg = 'bg-amber-50/80 border-amber-200 text-amber-900';
+
+      if (upperLine.startsWith('⚠️ WARNING:') || upperLine.startsWith('WARNING:')) {
+        titleText = 'Clinical Warning';
+        text = line.replace(/^(⚠️\s*)?WARNING:\s*/i, '');
+        calloutIcon = <AlertTriangle className="w-5 h-5 text-rose-600" />;
+        calloutBg = 'bg-rose-50/80 border-rose-200 text-rose-950';
+      } else if (upperLine.startsWith('EXAM TIP:')) {
+        titleText = 'Exam Tip';
+        text = line.replace(/^EXAM TIP:\s*/i, '');
+        calloutIcon = <GraduationCap className="w-5 h-5 text-indigo-600" />;
+        calloutBg = 'bg-indigo-50/80 border-indigo-200 text-indigo-950';
+      } else {
+        text = line.replace(/^(💡\s*)?(CLINICAL\s+)?PEARL:\s*/i, '').replace(/^CLINICAL\s+TIP:\s*/i, '');
+      }
+
+      elements.push(
+        <div key={`callout-${i}`} className={`p-4 rounded-xl border ${calloutBg} my-3.5 flex items-start gap-3 shadow-3xs`}>
+          <div className="shrink-0 mt-0.5">{calloutIcon}</div>
+          <div className="space-y-1">
+            <h5 className="font-bold text-xs uppercase tracking-wider">{titleText}</h5>
+            <p className="text-xs sm:text-sm leading-relaxed" dangerouslySetInnerHTML={{ __html: formatInlineMarkdown(text) }} />
+          </div>
+        </div>
+      );
+      continue;
+    }
+
+    elements.push(
+      <p 
+        key={`p-${i}`} 
+        className="my-2 text-slate-700 leading-relaxed text-xs sm:text-sm" 
+        dangerouslySetInnerHTML={{ __html: formatInlineMarkdown(line) }} 
+      />
+    );
+  }
+
+  flushList(`list-final`);
+  flushTable(`table-final`);
+
+  return <div className="space-y-1 text-slate-850" id="ai_rich_response_wrapper">{elements}</div>;
+}
+
+// Default prompt suggestions
+const SUGGESTIONS = [
+  { text: "Explain Pharmacokinetics of Metformin in detail", mode: "general" },
+  { text: "What is the difference between ACE inhibitors and ARBs?", mode: "general" },
+  { text: "Calculate loading dose of Digoxin with step-by-step math", mode: "calculations" },
+  { text: "Conduct a mock OSCE station for patient counseling on Warfarin", mode: "general" }
+];
+
+export default function App() {
+  const [activeTab, setActiveTab] = useState<'chat' | 'compare' | 'quiz' | 'cases' | 'calculators' | 'timer' | 'revision'>('chat');
+
+  // Pomodoro Study Timer State
+  const [timerSecondsLeft, setTimerSecondsLeft] = useState<number>(25 * 60);
+  const [timerMode, setTimerMode] = useState<'study' | 'short_break' | 'long_break'>('study');
+  const [isTimerRunning, setIsTimerRunning] = useState<boolean>(false);
+  const [studyDuration, setStudyDuration] = useState<number>(25);
+  const [shortBreakDuration, setShortBreakDuration] = useState<number>(5);
+  const [longBreakDuration, setLongBreakDuration] = useState<number>(15);
+  const [pomodoroFocusTopic, setPomodoroFocusTopic] = useState<string>('');
+  const [pomodoroAutoStart, setPomodoroAutoStart] = useState<boolean>(true);
+  const [completedPomodoros, setCompletedPomodoros] = useState<{
+    id: string;
+    topic: string;
+    timestamp: string;
+    type: 'study' | 'short_break' | 'long_break';
+    duration: number;
+  }[]>([]);
+
+  const studyTips = [
+    "Pharmacology: ACE inhibitors can cause dry cough due to bradykinin accumulation in respiratory tract.",
+    "Toxicology: Acetaminophen overdose is treated with N-acetylcysteine, replenishing hepatic glutathione.",
+    "Pharmacokinetics: Volume of distribution (Vd) determines loading dose: Vd = Dose / Cp_0.",
+    "Therapeutics: SGLT2 inhibitors (e.g., Empagliflozin) lower glucose and offer powerful cardiorenal protection.",
+    "Medicinal Chemistry: Beta-lactam ring is essential for penicillin activity; it mimics D-Ala-D-Ala cell wall precursors.",
+    "Pharmacokinetics: Zero-order elimination means a constant AMOUNT of drug is cleared per hour (e.g., Ethanol, Phenytoin).",
+    "Clinical: Warfarin target INR is 2.0–3.0 for AFib, but 2.5–3.5 for mechanical mitral heart valves.",
+    "Biostatistics: Type I error (alpha) is finding a difference when none exists. Type II error (beta) is missing a true difference."
+  ];
+
+  const breakTips = [
+    "Hydration: Stand up and drink 250mL of fresh water to boost cognitive performance.",
+    "Eye relief: Practice the 20-20-20 rule. Look at an object 20 feet away for 20 seconds to rest focus.",
+    "Physical: Stretch your shoulders and neck. Sitting in study posture compresses spinal disks.",
+    "Deep breathing: Try box breathing (inhale for 4s, hold for 4s, exhale for 4s, hold for 4s) to reset nervous system.",
+    "Mental consolidation: Let your mind drift completely. Rest states actually help lock in what you just read!"
+  ];
+
+  const [activeTipIndex, setActiveTipIndex] = useState(0);
+
+  // Play gentle beep/chime when timer reaches zero
+  const playTimerChime = () => {
+    try {
+      const AudioContext = window.AudioContext || (window as any).webkitAudioContext;
+      if (!AudioContext) return;
+      const ctx = new AudioContext();
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(587.33, ctx.currentTime); // D5
+      osc.frequency.setValueAtTime(880, ctx.currentTime + 0.15); // A5
+      
+      gain.gain.setValueAtTime(0.1, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.45);
+      
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start();
+      osc.stop(ctx.currentTime + 0.45);
+    } catch (e) {
+      console.warn("Audio Context blocked or not supported:", e);
+    }
+  };
+
+  // Pomodoro interval hook
+  useEffect(() => {
+    let intervalId: any = null;
+    if (isTimerRunning) {
+      intervalId = setInterval(() => {
+        setTimerSecondsLeft((prev) => {
+          if (prev <= 1) {
+            clearInterval(intervalId);
+            setIsTimerRunning(false);
+            playTimerChime();
+            
+            const finishedType = timerMode;
+            const finishedDuration = timerMode === 'study' ? studyDuration : timerMode === 'short_break' ? shortBreakDuration : longBreakDuration;
+            const newLog = {
+              id: Date.now().toString(),
+              topic: timerMode === 'study' ? (pomodoroFocusTopic || 'General Pharmacy Study') : 'Break Session',
+              timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+              type: finishedType,
+              duration: finishedDuration,
+            };
+            setCompletedPomodoros(prevLogs => [newLog, ...prevLogs]);
+
+            if (finishedType === 'study') {
+              setTimerMode('short_break');
+              setTimerSecondsLeft(shortBreakDuration * 60);
+              setActiveTipIndex(Math.floor(Math.random() * breakTips.length));
+              if (pomodoroAutoStart) {
+                setTimeout(() => setIsTimerRunning(true), 100);
+              }
+              alert(`🎉 Well done! Study session completed for "${newLog.topic}". Time for a healthy break!`);
+            } else {
+              setTimerMode('study');
+              setTimerSecondsLeft(studyDuration * 60);
+              setActiveTipIndex(Math.floor(Math.random() * studyTips.length));
+              if (pomodoroAutoStart) {
+                setTimeout(() => setIsTimerRunning(true), 100);
+              }
+              alert(`💪 Break finished! Let's get back to studying. Current focus: ${pomodoroFocusTopic || 'Pharmacy Sciences'}`);
+            }
+
+            return 0;
+          }
+          return prev - 1;
+        });
+      }, 1000);
+    }
+    return () => {
+      if (intervalId) clearInterval(intervalId);
+    };
+  }, [isTimerRunning, timerMode, studyDuration, shortBreakDuration, longBreakDuration, pomodoroFocusTopic, pomodoroAutoStart]);
+
+  // Adjust timer left when duration settings or mode change while NOT running
+  useEffect(() => {
+    if (!isTimerRunning) {
+      if (timerMode === 'study') {
+        setTimerSecondsLeft(studyDuration * 60);
+      } else if (timerMode === 'short_break') {
+        setTimerSecondsLeft(shortBreakDuration * 60);
+      } else if (timerMode === 'long_break') {
+        setTimerSecondsLeft(longBreakDuration * 60);
+      }
+    }
+  }, [studyDuration, shortBreakDuration, longBreakDuration, timerMode]);
+
+  const formatTime = (totalSeconds: number) => {
+    const mins = Math.floor(totalSeconds / 60);
+    const secs = totalSeconds % 60;
+    return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
+  };
+
+  // Authentication & Personalization States (declared first to be accessible in functions below)
+  const [user, setUser] = useState<{
+    name: string;
+    email: string;
+    role: string;
+    level: string;
+  } | null>(() => {
+    const saved = localStorage.getItem('pharmora_user');
+    return saved ? JSON.parse(saved) : null;
+  });
+  const [showAuthModal, setShowAuthModal] = useState(false);
+  const [authTab, setAuthTab] = useState<'login' | 'signup'>('login');
+  const [authName, setAuthName] = useState('');
+  const [authEmail, setAuthEmail] = useState('');
+  const [authPassword, setAuthPassword] = useState('');
+  const [authRole, setAuthRole] = useState('Pharmacy Student');
+  const [authLevel, setAuthLevel] = useState('Final Year (Level 500)');
+  const [authError, setAuthError] = useState<string | null>(null);
+
+  const getWelcomeMessage = (currentUser?: any) => {
+    const activeUser = currentUser || user;
+    if (activeUser) {
+      return `Welcome to **Pharmora**, **${activeUser.name}**! 🎓\n\nYou are logged in as **${activeUser.role}** (${activeUser.level}). I have personalized your revision schedules, study logs, and clinical calculation worksheets.\n\nI am your comprehensive AI pharmacy platform, clinical decision support assistant, and study partner. Whether you are preparing for exams, clerkships, or clinical practice, I can help you:\n\n- **Explain complex clinical cases & pharmaceutical sciences**\n- **Formulate therapeutic alternatives** with drug comparisons\n- **Practice OSCE stations** and viva/oral exams\n- **Solve advanced clinical calculations**\n- **Summarize lectures & textbooks**\n\nHow can I help you excel in pharmacy today?`;
+    }
+    return `Welcome to **Pharmora**! 🎓\n\nI am your comprehensive AI pharmacy platform, clinical decision support assistant, and study partner. Whether you are preparing for exams, clerkships, or clinical practice, I can help you:\n\n- **Explain complex clinical cases & pharmaceutical sciences**\n- **Formulate therapeutic alternatives** with drug comparisons\n- **Practice OSCE stations** and viva/oral exams\n- **Solve advanced clinical calculations**\n- **Summarize lectures & textbooks**\n\nHow can I help you excel in pharmacy today?`;
+  };
+  
+  // Chat State
+  const [messages, setMessages] = useState<Message[]>(() => {
+    const saved = localStorage.getItem('pharmora_user');
+    const parsed = saved ? JSON.parse(saved) : null;
+    return [
+      {
+        id: 'welcome',
+        role: 'assistant',
+        content: parsed ? `Welcome to **Pharmora**, **${parsed.name}**! 🎓\n\nYou are logged in as **${parsed.role}** (${parsed.level}). I have personalized your revision schedules, study logs, and clinical calculation worksheets.\n\nI am your comprehensive AI pharmacy platform, clinical decision support assistant, and study partner. Whether you are preparing for exams, clerkships, or clinical practice, I can help you:\n\n- **Explain complex clinical cases & pharmaceutical sciences**\n- **Formulate therapeutic alternatives** with drug comparisons\n- **Practice OSCE stations** and viva/oral exams\n- **Solve advanced clinical calculations**\n- **Summarize lectures & textbooks**\n\nHow can I help you excel in pharmacy today?` : "Welcome to **Pharmora**! 🎓\n\nI am your comprehensive AI pharmacy platform, clinical decision support assistant, and study partner. Whether you are preparing for exams, clerkships, or clinical practice, I can help you:\n\n- **Explain complex clinical cases & pharmaceutical sciences**\n- **Formulate therapeutic alternatives** with drug comparisons\n- **Practice OSCE stations** and viva/oral exams\n- **Solve advanced clinical calculations**\n- **Summarize lectures & textbooks**\n\nHow can I help you excel in pharmacy today?",
+        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+      }
+    ];
+  });
+
+  // Effect to sync chat greeting when user state changes
+  useEffect(() => {
+    setMessages(prev => {
+      return prev.map(msg => {
+        if (msg.id === 'welcome') {
+          return {
+            ...msg,
+            content: getWelcomeMessage(user)
+          };
+        }
+        return msg;
+      });
+    });
+  }, [user]);
+
+  // Revision Hub States
+  const [activeHubSubTab, setActiveHubSubTab] = useState<'notes' | 'mcq' | 'osce' | 'charts' | 'mnemonics'>('notes');
+  const [revisionSearch, setRevisionSearch] = useState('');
+  const [selectedCourseFilter, setSelectedCourseFilter] = useState('ALL');
+  const [selectedRevisionNote, setSelectedRevisionNote] = useState<RevisionNote | null>(null);
+  const [bookmarkedNoteIds, setBookmarkedNoteIds] = useState<string[]>(['neuro-1']); // Metformin/Diabetes bookmarked by default
+  const [downloadedNoteIds, setDownloadedNoteIds] = useState<string[]>([]);
+  const [revisionStreak, setRevisionStreak] = useState(5);
+  const [revisionProgress, setRevisionProgress] = useState(68);
+  const [smartSummaries, setSmartSummaries] = useState<{ [key: string]: string }>({});
+  const [isSummarizing, setIsSummarizing] = useState(false);
+
+  // States for Document Ingestion / Custom Notes
+  const [revisionNotesList, setRevisionNotesList] = useState<RevisionNote[]>(REVISION_NOTES);
+  const [showAddDocModal, setShowAddDocModal] = useState(false);
+  const [newDocTopic, setNewDocTopic] = useState('');
+  const [newDocCourseCode, setNewDocCourseCode] = useState('CLIN401');
+  const [newDocCourseTitle, setNewDocCourseTitle] = useState('Clinical Therapeutics');
+  const [newDocLecturer, setNewDocLecturer] = useState('');
+  const [newDocLevel, setNewDocLevel] = useState('Final Year (Level 500)');
+  const [newDocContent, setNewDocContent] = useState('');
+  const [isDragging, setIsDragging] = useState(false);
+  const [isParsingDoc, setIsParsingDoc] = useState(false);
+  const [parsingError, setParsingError] = useState<string | null>(null);
+
+  // States for Customizable Drug Charts & Mnemonics
+  const [drugChartsList, setDrugChartsList] = useState<DrugClassification[]>(() => {
+    const saved = localStorage.getItem('pharmora_drug_charts_list');
+    return saved ? JSON.parse(saved) : DRUG_CHARTS;
+  });
+  const [mnemonicsList, setMnemonicsList] = useState<any[]>(() => {
+    const saved = localStorage.getItem('pharmora_mnemonics_list');
+    return saved ? JSON.parse(saved) : MNEMONICS;
+  });
+
+  const [showAddChartModal, setShowAddChartModal] = useState(false);
+  const [newChartClass, setNewChartClass] = useState('');
+  const [newChartSubclass, setNewChartSubclass] = useState('');
+  const [newChartDrugs, setNewChartDrugs] = useState('');
+  const [newChartMechanism, setNewChartMechanism] = useState('');
+  const [newChartMonitoring, setNewChartMonitoring] = useState('');
+  const [newChartAdverseEffects, setNewChartAdverseEffects] = useState('');
+
+  const [showAddMnemonicModal, setShowAddMnemonicModal] = useState(false);
+  const [newMnemonicConcept, setNewMnemonicConcept] = useState('');
+  const [newMnemonicPhrase, setNewMnemonicPhrase] = useState('');
+  const [newMnemonicExplanation, setNewMnemonicExplanation] = useState('');
+
+  const handleAddDrugChart = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newChartClass || !newChartSubclass || !newChartDrugs || !newChartMechanism || !newChartMonitoring || !newChartAdverseEffects) {
+      return;
+    }
+    const newChart: DrugClassification = {
+      class: newChartClass.trim(),
+      subclass: newChartSubclass.trim(),
+      drugs: newChartDrugs.split(',').map(d => d.trim()).filter(Boolean),
+      mechanism: newChartMechanism.trim(),
+      monitoring: newChartMonitoring.trim(),
+      adverseEffects: newChartAdverseEffects.trim()
+    };
+    const updated = [...drugChartsList, newChart];
+    setDrugChartsList(updated);
+    localStorage.setItem('pharmora_drug_charts_list', JSON.stringify(updated));
+    
+    // Reset form fields
+    setNewChartClass('');
+    setNewChartSubclass('');
+    setNewChartDrugs('');
+    setNewChartMechanism('');
+    setNewChartMonitoring('');
+    setNewChartAdverseEffects('');
+    setShowAddChartModal(false);
+  };
+
+  const handleDeleteDrugChart = (index: number) => {
+    const updated = drugChartsList.filter((_, idx) => idx !== index);
+    setDrugChartsList(updated);
+    localStorage.setItem('pharmora_drug_charts_list', JSON.stringify(updated));
+  };
+
+  const handleResetCharts = () => {
+    setDrugChartsList(DRUG_CHARTS);
+    localStorage.removeItem('pharmora_drug_charts_list');
+  };
+
+  const handleAddMnemonic = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newMnemonicConcept || !newMnemonicPhrase || !newMnemonicExplanation) {
+      return;
+    }
+    const newMnem = {
+      concept: newMnemonicConcept.trim(),
+      phrase: newMnemonicPhrase.trim(),
+      explanation: newMnemonicExplanation.trim()
+    };
+    const updated = [...mnemonicsList, newMnem];
+    setMnemonicsList(updated);
+    localStorage.setItem('pharmora_mnemonics_list', JSON.stringify(updated));
+
+    // Reset form fields
+    setNewMnemonicConcept('');
+    setNewMnemonicPhrase('');
+    setNewMnemonicExplanation('');
+    setShowAddMnemonicModal(false);
+  };
+
+  const handleDeleteMnemonic = (index: number) => {
+    const updated = mnemonicsList.filter((_, idx) => idx !== index);
+    setMnemonicsList(updated);
+    localStorage.setItem('pharmora_mnemonics_list', JSON.stringify(updated));
+  };
+
+  const handleResetMnemonics = () => {
+    setMnemonicsList(MNEMONICS);
+    localStorage.removeItem('pharmora_mnemonics_list');
+  };
+
+  const handleAuthSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    setAuthError(null);
+
+    if (!authEmail || !authPassword) {
+      setAuthError('Please fill in all credentials.');
+      return;
+    }
+
+    if (authTab === 'signup') {
+      if (!authName) {
+        setAuthError('Please provide your name.');
+        return;
+      }
+      const newUser = {
+        name: authName,
+        email: authEmail,
+        role: authRole,
+        level: authLevel,
+      };
+      localStorage.setItem('pharmora_user', JSON.stringify(newUser));
+      setUser(newUser);
+      setShowAuthModal(false);
+      resetAuthFields();
+    } else {
+      // Demo accounts or any login for clinical experience
+      if (authEmail === 'admin@pharmora.edu') {
+        const adminUser = {
+          name: 'Dr. Abdul Rahman',
+          email: 'admin@pharmora.edu',
+          role: 'Lead Clinical Instructor',
+          level: 'Faculty Advisor',
+        };
+        localStorage.setItem('pharmora_user', JSON.stringify(adminUser));
+        setUser(adminUser);
+        setShowAuthModal(false);
+        resetAuthFields();
+      } else if (authEmail === 'student@pharmora.edu') {
+        const studentUser = {
+          name: 'Amina Bello',
+          email: 'student@pharmora.edu',
+          role: 'Pharmacy Student',
+          level: 'Final Year (Level 500)',
+        };
+        localStorage.setItem('pharmora_user', JSON.stringify(studentUser));
+        setUser(studentUser);
+        setShowAuthModal(false);
+        resetAuthFields();
+      } else {
+        // Dynamic login support (accept any registered/new credentials)
+        const guestName = authEmail.split('@')[0].replace(/[._]/g, ' ');
+        const formattedName = guestName.charAt(0).toUpperCase() + guestName.slice(1);
+        const dynamicUser = {
+          name: formattedName || 'Pharmora Scholar',
+          email: authEmail,
+          role: authRole,
+          level: authLevel,
+        };
+        localStorage.setItem('pharmora_user', JSON.stringify(dynamicUser));
+        setUser(dynamicUser);
+        setShowAuthModal(false);
+        resetAuthFields();
+      }
+    }
+  };
+
+  const resetAuthFields = () => {
+    setAuthName('');
+    setAuthEmail('');
+    setAuthPassword('');
+    setAuthError(null);
+  };
+
+  const handleLogout = () => {
+    localStorage.removeItem('pharmora_user');
+    setUser(null);
+  };
+
+  // Spaced Repetition MCQ Practice
+  const [mcqIndex, setMcqIndex] = useState(0);
+  const [mcqSelectedOption, setMcqSelectedOption] = useState<number | null>(null);
+  const [mcqSubmitted, setMcqSubmitted] = useState(false);
+  const [mcqTotalCorrect, setMcqTotalCorrect] = useState(3);
+  const [mcqTotalAttempted, setMcqTotalAttempted] = useState(4);
+  const [mcqWeakAreas, setMcqWeakAreas] = useState<string[]>(['Toxicology', 'Renal Clearance']);
+
+  // OSCE Viva Simulator States
+  const [osceIndex, setOsceIndex] = useState(0);
+  const [osceUserAnswer, setOsceUserAnswer] = useState('');
+  const [osceEvaluation, setOsceEvaluation] = useState('');
+  const [osceIsEvaluating, setOsceIsEvaluating] = useState(false);
+  const [osceShowRubric, setOsceShowRubric] = useState(false);
+  const [inputMessage, setInputMessage] = useState('');
+  const [chatMode, setChatMode] = useState<'general' | 'calculations' | 'notes'>('general');
+  const [isChatLoading, setIsChatLoading] = useState(false);
+  const [lectureNotesInput, setLectureNotesInput] = useState('');
+  const [showNotesModal, setShowNotesModal] = useState(false);
+  const [showTutorConfig, setShowTutorConfig] = useState(false);
+  const chatEndRef = useRef<HTMLDivElement>(null);
+
+  // Real-time WAT (West Africa Time, GMT+1) Clock
+  const [watClockStr, setWatClockStr] = useState<string>(() => {
+    const now = new Date();
+    try {
+      const formatter = new Intl.DateTimeFormat('en-GB', {
+        timeZone: 'Africa/Lagos',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+        hour12: false
+      });
+      const parts = formatter.formatToParts(now);
+      const partMap = Object.fromEntries(parts.map(p => [p.type, p.value]));
+      return `${partMap.year}-${partMap.month}-${partMap.day} ${partMap.hour}:${partMap.minute}:${partMap.second}`;
+    } catch (e) {
+      const utcTime = now.getTime() + now.getTimezoneOffset() * 60000;
+      const watDate = new Date(utcTime + 3600000); // UTC+1
+      const pad = (n: number) => String(n).padStart(2, '0');
+      return `${watDate.getFullYear()}-${pad(watDate.getMonth() + 1)}-${pad(watDate.getDate())} ${pad(watDate.getHours())}:${pad(watDate.getMinutes())}:${pad(watDate.getSeconds())}`;
+    }
+  });
+
+  useEffect(() => {
+    const interval = setInterval(() => {
+      const now = new Date();
+      try {
+        const formatter = new Intl.DateTimeFormat('en-GB', {
+          timeZone: 'Africa/Lagos',
+          year: 'numeric',
+          month: '2-digit',
+          day: '2-digit',
+          hour: '2-digit',
+          minute: '2-digit',
+          second: '2-digit',
+          hour12: false
+        });
+        const parts = formatter.formatToParts(now);
+        const partMap = Object.fromEntries(parts.map(p => [p.type, p.value]));
+        setWatClockStr(`${partMap.year}-${partMap.month}-${partMap.day} ${partMap.hour}:${partMap.minute}:${partMap.second}`);
+      } catch (e) {
+        const utcTime = now.getTime() + now.getTimezoneOffset() * 60000;
+        const watDate = new Date(utcTime + 3600000); // UTC+1
+        const pad = (n: number) => String(n).padStart(2, '0');
+        setWatClockStr(`${watDate.getFullYear()}-${pad(watDate.getMonth() + 1)}-${pad(watDate.getDate())} ${pad(watDate.getHours())}:${pad(watDate.getMinutes())}:${pad(watDate.getSeconds())}`);
+      }
+    }, 1000);
+    return () => clearInterval(interval);
+  }, []);
+
+  // Drug Comparison State
+  const [compareDrugA, setCompareDrugA] = useState('');
+  const [compareDrugB, setCompareDrugB] = useState('');
+  const [comparisonResult, setComparisonResult] = useState<DrugComparison | null>(null);
+  const [isCompareLoading, setIsCompareLoading] = useState(false);
+
+  // Quiz Generator State
+  const [quizTopic, setQuizTopic] = useState('Beta Blockers');
+  const [quizData, setQuizData] = useState<QuizData | null>(null);
+  const [isQuizLoading, setIsQuizLoading] = useState(false);
+  const [userAnswers, setUserAnswers] = useState<{ [key: number]: number }>({});
+  const [submittedAnswers, setSubmittedAnswers] = useState<boolean>(false);
+  const [currentFlashcardIndex, setCurrentFlashcardIndex] = useState(0);
+  const [isFlashcardFlipped, setIsFlashcardFlipped] = useState(false);
+
+  // Clinical Case State
+  const [caseTopic, setCaseTopic] = useState('Type 2 Diabetes & Chronic Kidney Disease');
+  const [caseData, setCaseData] = useState<ClinicalCase | null>(null);
+  const [isCaseLoading, setIsCaseLoading] = useState(false);
+  const [caseAnswers, setCaseAnswers] = useState<{ [key: number]: number }>({});
+  const [caseSubmitted, setCaseSubmitted] = useState<boolean>(false);
+
+  // Calculators State
+  const [calcType, setCalcType] = useState<'crcl' | 'pediatric' | 'flowrate' | 'dilution'>('crcl');
+  
+  // 1. CrCl (Cockcroft-Gault) State
+  const [crclAge, setCrclAge] = useState<number>(65);
+  const [crclWeight, setCrclWeight] = useState<number>(70);
+  const [crclScr, setCrclScr] = useState<number>(1.2);
+  const [crclGender, setCrclGender] = useState<'male' | 'female'>('male');
+  
+  // 2. Pediatric State
+  const [pedWeight, setPedWeight] = useState<number>(15); // kg
+  const [pedDosePerKg, setPedDosePerKg] = useState<number>(10); // mg/kg/day
+  const [pedFrequency, setPedFrequency] = useState<number>(2); // BID (2 times a day)
+  const [pedSuspensionConc, setPedSuspensionConc] = useState<number>(250); // mg
+  const [pedSuspensionVol, setPedSuspensionVol] = useState<number>(5); // mL
+
+  // 3. IV Flow Rate State
+  const [ivVolume, setIvVolume] = useState<number>(1000); // mL
+  const [ivDuration, setIvDuration] = useState<number>(8); // hours
+  const [ivDripFactor, setIvDripFactor] = useState<number>(15); // gtt/mL
+
+  // 4. Dilution/Alligation State
+  const [dilutionHigh, setDilutionHigh] = useState<number>(50); // %
+  const [dilutionLow, setDilutionLow] = useState<number>(10); // %
+  const [dilutionTarget, setDilutionTarget] = useState<number>(20); // %
+  const [dilutionVolume, setDilutionVolume] = useState<number>(500); // mL
+
+  // Copied alerts
+  const [copiedText, setCopiedText] = useState(false);
+
+  // Handle Revision Smart Summary Generation
+  const handleGenerateSmartSummary = async (note: RevisionNote) => {
+    setIsSummarizing(true);
+    try {
+      const prompt = `Please create a premium, high-yield smart summary of the following revision lecture notes for final-year pharmacy board exams. 
+Highlight critical clinical monitoring parameters, black box warnings, high-alert drug categories, dosing adjustment thresholds, and common exam tips. Format the response with clear headings, Clinical Pearl boxes, Warning boxes, and structured markdown tables:
+
+Topic: ${note.topic}
+Course: ${note.courseCode} (${note.courseTitle})
+Lecturer: ${note.lecturer}
+Level: ${note.level}
+
+Core lecture content:
+${note.content}
+
+Make it extremely professional and clinical.`;
+
+      const response = await fetch('/api/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ messages: [{ role: 'user', content: prompt }], mode: 'notes' })
+      });
+      if (!response.ok) throw new Error('Failed to reach AI platform');
+      const data = await response.json();
+      setSmartSummaries(prev => ({ ...prev, [note.id]: data.text }));
+    } catch (err: any) {
+      alert(`Error generating smart summary: ${err.message || 'Please try again'}`);
+    } finally {
+      setIsSummarizing(false);
+    }
+  };
+
+  // Handle OSCE Counseling AI Evaluation
+  const handleEvaluateOSCE = async (station: OSCEStation) => {
+    if (!osceUserAnswer.trim()) return;
+    setOsceIsEvaluating(true);
+    setOsceEvaluation('');
+    try {
+      const prompt = `You are a clinical pharmacy OSCE examiner evaluating a student's performance on the following clinical OSCE scenario.
+
+OSCE Station Scenario:
+Title: ${station.title}
+Scenario: ${station.scenario}
+Instructions:
+${station.pharmacistTasks.map(t => `- ${t}`).join('\n')}
+
+Grading Rubric Criteria:
+${station.scoringRubric.map(r => `- ${r}`).join('\n')}
+
+Student's Submitted Response/Counseling:
+"${osceUserAnswer}"
+
+Please evaluate this student response objectively yet constructively:
+1. Provide a score out of 10 based on the rubric.
+2. List what they did well.
+3. List critical clinical points they missed (e.g. safety warnings, monitoring parameters, counseling advice).
+4. Provide a sample optimal counseling dialogue they should have delivered.
+Format your entire evaluation response cleanly using standard headings, bullet points, and Clinical Pearl / Warning callout boxes.`;
+
+      const response = await fetch('/api/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ messages: [{ role: 'user', content: prompt }], mode: 'general' })
+      });
+      if (!response.ok) throw new Error('Evaluation failed');
+      const data = await response.json();
+      setOsceEvaluation(data.text);
+    } catch (err: any) {
+      alert(`Error evaluating OSCE counseling: ${err.message || 'Please verify connection'}`);
+    } finally {
+      setOsceIsEvaluating(false);
+    }
+  };
+
+  // Scroll chat to bottom
+  useEffect(() => {
+    chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [messages, isChatLoading]);
+
+  // Handle Standard Chat Message Submit
+  const handleSendMessage = async (textToSend?: string) => {
+    const text = textToSend || inputMessage;
+    if (!text.trim()) return;
+
+    const userMsg: Message = {
+      id: Date.now().toString(),
+      role: 'user',
+      content: text,
+      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      mode: chatMode
+    };
+
+    setMessages(prev => [...prev, userMsg]);
+    setInputMessage('');
+    setIsChatLoading(true);
+
+    try {
+      const chatHistory = [...messages, userMsg].slice(-10); // Limit context history to keep payload size optimal
+      const response = await fetch('/api/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ messages: chatHistory, mode: chatMode })
+      });
+
+      if (!response.ok) throw new Error('API server returned error status');
+      const data = await response.json();
+
+      setMessages(prev => [...prev, {
+        id: (Date.now() + 1).toString(),
+        role: 'assistant',
+        content: data.text,
+        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+      }]);
+    } catch (err: any) {
+      console.error(err);
+      setMessages(prev => [...prev, {
+        id: (Date.now() + 1).toString(),
+        role: 'assistant',
+        content: `⚠️ Sorry, I encountered an issue: ${err.message || "Failed to reach the AI engine."}. Please ensure your GEMINI_API_KEY is configured in AI Studio or try again shortly.`,
+        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+      }]);
+    } finally {
+      setIsChatLoading(false);
+    }
+  };
+
+  // Submit Lecture Notes for Summarization
+  const handleNotesSubmit = async () => {
+    if (!lectureNotesInput.trim()) return;
+    setShowNotesModal(false);
+    
+    const userPrompt = `Here are my lecture notes. Please summarize them, highlight the high-yield clinical/pharmacy facts, produce comprehensive revision notes, and output likely exam questions:\n\n${lectureNotesInput}`;
+    setLectureNotesInput('');
+    
+    // Switch to notes mode and send
+    setChatMode('notes');
+    await handleSendMessage(userPrompt);
+  };
+
+  // Document Ingestion event handlers
+  const handleDocDragOver = (e: React.DragEvent) => {
+    e.preventDefault();
+    setIsDragging(true);
+  };
+
+  const handleDocDragLeave = () => {
+    setIsDragging(false);
+  };
+
+  const handleDocDrop = (e: React.DragEvent) => {
+    e.preventDefault();
+    setIsDragging(false);
+    
+    if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+      const file = e.dataTransfer.files[0];
+      handleDocFileSelected(file);
+    }
+  };
+
+  const handleDocFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (e.target.files && e.target.files.length > 0) {
+      const file = e.target.files[0];
+      handleDocFileSelected(file);
+    }
+  };
+
+  const handleDocFileSelected = (file: File) => {
+    // Guess topic from file name
+    const guessedTopic = file.name.replace(/\.[^/.]+$/, "").replace(/[_-]/g, " ");
+    setNewDocTopic(guessedTopic);
+    setParsingError(null);
+    
+    const extension = file.name.split('.').pop()?.toLowerCase();
+    
+    if (extension === 'txt' || extension === 'md') {
+      const reader = new FileReader();
+      reader.onload = (event) => {
+        const text = event.target?.result as string || '';
+        setNewDocContent(text);
+      };
+      reader.onerror = () => {
+        setParsingError("Error reading plain text file.");
+      };
+      reader.readAsText(file);
+    } else {
+      // PDF, PPTX, DOCX or other binary document file - process via server-side officeparser
+      setIsParsingDoc(true);
+      
+      const reader = new FileReader();
+      reader.onload = async (event) => {
+        try {
+          const base64Data = event.target?.result as string;
+          if (!base64Data) {
+            throw new Error("Could not convert file to readable binary data.");
+          }
+          
+          const response = await fetch('/api/parse-document', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              fileName: file.name,
+              base64Data: base64Data
+            })
+          });
+          
+          if (!response.ok) {
+            const errorData = await response.json().catch(() => ({}));
+            throw new Error(errorData.error || `Server failed to parse document (${response.status})`);
+          }
+          
+          const result = await response.json();
+          if (result.text && result.text.trim()) {
+            setNewDocContent(result.text);
+          } else {
+            setNewDocContent(`[Empty Content or Image-Only Document]\n\nFile Name: ${file.name}`);
+          }
+        } catch (err: any) {
+          console.error("Error parsing document on server:", err);
+          setParsingError(err.message || "An unexpected error occurred while parsing this document.");
+        } finally {
+          setIsParsingDoc(false);
+        }
+      };
+      reader.onerror = () => {
+        setParsingError("Error loading file into memory.");
+        setIsParsingDoc(false);
+      };
+      reader.readAsDataURL(file);
+    }
+  };
+
+  const handleAddDocSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newDocTopic.trim() || !newDocContent.trim()) {
+      alert("Please fill in the Topic and Document Content.");
+      return;
+    }
+
+    const newNote: RevisionNote = {
+      id: `custom-note-${Date.now()}`,
+      courseCode: newDocCourseCode,
+      courseTitle: newDocCourseTitle,
+      topic: newDocTopic,
+      lecturer: newDocLecturer || 'Uploaded Student Note',
+      level: newDocLevel || 'Self Study',
+      content: newDocContent,
+      highYieldPoints: [
+        "Dynamically compiled student resource",
+        "Ready for clinical decision mapping"
+      ]
+    };
+
+    setRevisionNotesList(prev => [newNote, ...prev]);
+    setSelectedRevisionNote(newNote); // Select the newly created note immediately!
+    setShowAddDocModal(false);
+
+    // Clear form fields
+    setNewDocTopic('');
+    setNewDocLecturer('');
+    setNewDocContent('');
+  };
+
+  // Handle Drug Comparison Generate
+  const handleCompareDrugs = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!compareDrugA.trim() || !compareDrugB.trim()) return;
+
+    setIsCompareLoading(true);
+    setComparisonResult(null);
+
+    try {
+      const res = await fetch('/api/compare-drugs', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ drugA: compareDrugA, drugB: compareDrugB })
+      });
+      if (!res.ok) throw new Error('Failed to generate comparison');
+      const data = await res.json();
+      setComparisonResult(data);
+    } catch (err: any) {
+      alert(`Error comparing drugs: ${err.message || 'Please verify connection'}`);
+    } finally {
+      setIsCompareLoading(false);
+    }
+  };
+
+  // Handle Quiz Generation
+  const handleGenerateQuiz = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!quizTopic.trim()) return;
+
+    setIsQuizLoading(true);
+    setQuizData(null);
+    setUserAnswers({});
+    setSubmittedAnswers(false);
+    setCurrentFlashcardIndex(0);
+    setIsFlashcardFlipped(false);
+
+    try {
+      const res = await fetch('/api/generate-quiz', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ topic: quizTopic })
+      });
+      if (!res.ok) throw new Error('Failed to generate quiz deck');
+      const data = await res.json();
+      setQuizData(data);
+    } catch (err: any) {
+      alert(`Error generating quiz: ${err.message || 'Please try again'}`);
+    } finally {
+      setIsQuizLoading(false);
+    }
+  };
+
+  // Handle Clinical Case Generation
+  const handleGenerateCase = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!caseTopic.trim()) return;
+
+    setIsCaseLoading(true);
+    setCaseData(null);
+    setCaseAnswers({});
+    setCaseSubmitted(false);
+
+    try {
+      const res = await fetch('/api/generate-case', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ topic: caseTopic })
+      });
+      if (!res.ok) throw new Error('Failed to generate case study');
+      const data = await res.json();
+      setCaseData(data);
+    } catch (err: any) {
+      alert(`Error generating case study: ${err.message || 'Please try again'}`);
+    } finally {
+      setIsCaseLoading(false);
+    }
+  };
+
+  // Calculations Helpers
+  const calculateCrCl = () => {
+    // CG Formula: CrCl = ((140-Age)*Weight) / (72 * Scr) [ * 0.85 if female ]
+    const multiplier = crclGender === 'female' ? 0.85 : 1.0;
+    const numerator = (140 - crclAge) * crclWeight;
+    const denominator = 72 * crclScr;
+    const result = (numerator / denominator) * multiplier;
+    
+    // Interpretation
+    let interpretation = "";
+    let alertClass = "";
+    if (result >= 90) {
+      interpretation = "Normal Renal Function (CrCl ≥ 90 mL/min). No standard renal dosing adjustments required for most medications.";
+      alertClass = "bg-green-50 border-green-200 text-green-800";
+    } else if (result >= 60) {
+      interpretation = "Mild Renal Impairment (CrCl 60-89 mL/min). Monitor high-risk agents.";
+      alertClass = "bg-emerald-50 border-emerald-200 text-emerald-800";
+    } else if (result >= 30) {
+      interpretation = "Moderate Renal Impairment (CrCl 30-59 mL/min). Renal dosage adjustment is highly recommended or required for most renally cleared agents (e.g., Metformin, Enoxaparin, Novel Oral Anticoagulants).";
+      alertClass = "bg-yellow-50 border-yellow-200 text-yellow-800";
+    } else if (result >= 15) {
+      interpretation = "Severe Renal Impairment (CrCl 15-29 mL/min). High risk of drug accumulation. Strict dosage adjustments or contraindicated drugs apply.";
+      alertClass = "bg-orange-50 border-orange-200 text-orange-800";
+    } else {
+      interpretation = "End-Stage Renal Disease / Kidney Failure (CrCl < 15 mL/min or Dialysis). Severe risk of toxicity. Most renally eliminated agents are contraindicated.";
+      alertClass = "bg-red-50 border-red-200 text-red-800";
+    }
+
+    return {
+      value: result.toFixed(1),
+      numerator: numerator.toFixed(1),
+      denominator: denominator.toFixed(1),
+      multiplier,
+      interpretation,
+      alertClass
+    };
+  };
+
+  const calculatePediatric = () => {
+    const totalDailyMg = pedWeight * pedDosePerKg;
+    const singleDoseMg = totalDailyMg / pedFrequency;
+    
+    // Suspension calculation: SuspensionConc mg / SuspensionVol mL = singleDoseMg mg / singleDoseVol mL
+    // singleDoseVol = (singleDoseMg * SuspensionVol) / SuspensionConc
+    const singleDoseVol = (singleDoseMg * pedSuspensionVol) / pedSuspensionConc;
+    const totalDailyVol = singleDoseVol * pedFrequency;
+
+    return {
+      totalDailyMg: totalDailyMg.toFixed(1),
+      singleDoseMg: singleDoseMg.toFixed(1),
+      singleDoseVol: singleDoseVol.toFixed(2),
+      totalDailyVol: totalDailyVol.toFixed(2)
+    };
+  };
+
+  const calculateIVFlowRate = () => {
+    // Flow Rate (mL/hr) = Volume / Duration
+    const mlPerHour = ivVolume / ivDuration;
+    // Flow Rate (gtt/min) = (Volume * DripFactor) / (Duration * 60)
+    const gttPerMin = (ivVolume * ivDripFactor) / (ivDuration * 60);
+
+    return {
+      mlPerHour: mlPerHour.toFixed(1),
+      gttPerMin: gttPerMin.toFixed(1)
+    };
+  };
+
+  const calculateDilution = () => {
+    // Alligation Method
+    // High conc (H), Low conc (L), Target conc (T)
+    // Part H = T - L
+    // Part L = H - T
+    // Total parts = Part H + Part L
+    // Volume High = (Part H / Total parts) * Desired Volume
+    // Volume Low = (Part L / Total parts) * Desired Volume
+    
+    const partsHigh = Math.abs(dilutionTarget - dilutionLow);
+    const partsLow = Math.abs(dilutionHigh - dilutionTarget);
+    const totalParts = partsHigh + partsLow;
+    
+    const volHigh = (partsHigh / totalParts) * dilutionVolume;
+    const volLow = (partsLow / totalParts) * dilutionVolume;
+
+    const isValid = dilutionTarget < dilutionHigh && dilutionTarget > dilutionLow;
+
+    return {
+      partsHigh,
+      partsLow,
+      totalParts,
+      volHigh: volHigh.toFixed(1),
+      volLow: volLow.toFixed(1),
+      isValid
+    };
+  };
+
+  // Copy helper
+  const copyToClipboard = (text: string) => {
+    navigator.clipboard.writeText(text);
+    setCopiedText(true);
+    setTimeout(() => setCopiedText(false), 2000);
+  };
+
+  return (
+    <div className="min-h-screen bg-slate-50 flex flex-col font-sans text-slate-800 antialiased" id="main_container">
+      
+      {/* HEADER BAR */}
+      <header className="sticky top-0 z-40 bg-white border-b border-slate-200 shadow-xs" id="app_header">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3 flex items-center justify-between">
+          <div className="flex items-center space-x-3">
+            <div className="relative p-2.5 bg-gradient-to-tr from-teal-600 via-teal-500 to-emerald-500 rounded-2xl text-white shadow-lg shadow-teal-100 flex items-center justify-center overflow-hidden border border-teal-400/20" id="brand_icon_wrapper">
+              {/* Decorative premium radial shine */}
+              <span className="absolute inset-0 bg-[radial-gradient(circle_at_20%_20%,rgba(255,255,255,0.35),transparent_70%)]"></span>
+              {/* Refined high-fidelity molecular & pharmaceutical logo */}
+              <svg className="w-6 h-6 relative z-10 filter drop-shadow-sm" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2050/svg">
+                {/* Molecular Hexagon Background Frame */}
+                <path d="M12 2L20.66 7V17L12 22L3.34 17V7L12 2Z" stroke="rgba(255, 255, 255, 0.25)" strokeWidth="1.5" strokeLinejoin="round" />
+                {/* Outer molecular bonds/nodes */}
+                <circle cx="12" cy="2" r="1.5" fill="#a7f3d0" />
+                <circle cx="20.66" cy="7" r="1.5" fill="#a7f3d0" />
+                <circle cx="20.66" cy="17" r="1.5" fill="#a7f3d0" />
+                <circle cx="12" cy="22" r="1.5" fill="#a7f3d0" />
+                <circle cx="3.34" cy="17" r="1.5" fill="#a7f3d0" />
+                <circle cx="3.34" cy="7" r="1.5" fill="#a7f3d0" />
+                
+                {/* Premium Stylized Pill Capsule in Center */}
+                <g transform="rotate(45 12 12)">
+                  <rect x="9.5" y="5" width="5" height="14" rx="2.5" fill="none" stroke="white" strokeWidth="2" />
+                  <path d="M9.5 12H14.5" stroke="white" strokeWidth="1.5" strokeDasharray="1 1" />
+                  <rect x="9.5" y="12" width="5" height="7" rx="2.5" fill="white" fillOpacity="0.3" />
+                </g>
+
+                {/* Sparkling Cross Emblem inside the Hex */}
+                <path d="M12 7.5V16.5M7.5 12H16.5" stroke="white" strokeWidth="1.8" strokeLinecap="round" opacity="0.85" />
+                
+                {/* Pulse/Heartbeat line tracing through the molecule */}
+                <path d="M5.5 13H8L9.5 9.5L11.5 15.5L13 11L14 13H18.5" stroke="#34d399" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+              {/* Glowing active node indicating clinical AI status */}
+              <span className="absolute top-1 right-1 flex h-2 w-2">
+                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-300 opacity-80"></span>
+                <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-400 border border-white"></span>
+              </span>
+            </div>
+            <div>
+              <h1 className="text-xl font-bold text-slate-900 tracking-tight flex items-center gap-2">
+                Pharmora
+              </h1>
+              <p className="text-[11px] text-slate-500 tracking-wide">
+                {user ? `Personalized for ${user.name}` : 'Clinical study & decision platform'}
+              </p>
+            </div>
+          </div>
+          
+          <div className="flex items-center space-x-2">
+            <button
+              onClick={() => {
+                setShowNotesModal(true);
+                setActiveTab('chat');
+              }}
+              className="hidden md:flex items-center space-x-2 bg-teal-50 hover:bg-teal-100 text-teal-800 text-sm font-semibold px-4 py-2 rounded-lg border border-teal-100 transition cursor-pointer"
+              id="upload_notes_btn"
+            >
+              <PlusCircle className="w-4 h-4" />
+              <span>Analyze Lecture Notes</span>
+            </button>
+
+            <span className="text-xs text-slate-600 bg-slate-50/95 hover:bg-white px-3.5 py-1.5 rounded-full border border-slate-200 shadow-3xs flex items-center gap-2.5 font-medium transition duration-200">
+              <span className="relative flex h-2 w-2">
+                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-teal-400 opacity-75"></span>
+                <span className="relative inline-flex rounded-full h-2 w-2 bg-teal-500"></span>
+              </span>
+              <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider border-r border-slate-200 pr-2.5 leading-none">WAT</span>
+              <span className="font-mono text-slate-700 tracking-tight font-medium">{watClockStr}</span>
+            </span>
+
+            {/* Personalized Login / Signup Button */}
+            {user ? (
+              <div className="relative group" id="user_profile_header">
+                <div className="flex items-center gap-2 bg-teal-50/60 border border-teal-100/80 hover:border-teal-300 px-2 py-1.5 rounded-xl transition cursor-pointer shadow-3xs">
+                  <div className="w-7 h-7 rounded-full bg-gradient-to-br from-teal-500 to-emerald-600 text-white flex items-center justify-center font-bold text-xs shadow-inner uppercase">
+                    {user.name.substring(0, 2)}
+                  </div>
+                  <div className="hidden sm:block text-left max-w-[120px]">
+                    <p className="text-[11px] font-bold text-slate-800 leading-none truncate">{user.name}</p>
+                    <p className="text-[9px] text-teal-600 font-medium leading-none mt-0.5 truncate">{user.role}</p>
+                  </div>
+                  <ChevronDown className="w-3.5 h-3.5 text-slate-400 group-hover:text-slate-600" />
+                </div>
+                {/* Profile dropdown overlay */}
+                <div className="absolute right-0 mt-2 w-56 bg-white border border-slate-200 rounded-xl shadow-lg opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto transition duration-200 z-50 p-2">
+                  <div className="px-3 py-2 border-b border-slate-100 text-left">
+                    <p className="text-xs font-bold text-slate-800 truncate">{user.name}</p>
+                    <p className="text-[10px] text-slate-400 font-mono mt-0.5 truncate">{user.email}</p>
+                    <div className="mt-1.5 inline-flex items-center px-1.5 py-0.5 text-[9px] font-semibold bg-teal-50 text-teal-700 rounded-md border border-teal-100">
+                      {user.level}
+                    </div>
+                  </div>
+                  <div className="px-3 py-2 border-b border-slate-100 text-left">
+                    <div className="flex justify-between text-[10px] font-bold text-slate-400 uppercase tracking-wide">
+                      <span>Curriculum Status</span>
+                      <span className="text-teal-600">Active</span>
+                    </div>
+                    <p className="text-[10px] text-slate-500 mt-1 leading-normal">
+                      Focus Area: {user.role === 'Lead Clinical Instructor' ? 'Clinical Pharmacy & Board Preparation' : 'Therapeutics & Advanced PK'}
+                    </p>
+                  </div>
+                  <button
+                    onClick={handleLogout}
+                    className="w-full flex items-center gap-2 text-left px-3 py-2 text-xs text-red-600 hover:bg-red-50 rounded-lg transition mt-1 font-semibold cursor-pointer"
+                  >
+                    <LogOut className="w-3.5 h-3.5" />
+                    <span>Log Out</span>
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <button
+                onClick={() => {
+                  setAuthTab('login');
+                  setShowAuthModal(true);
+                }}
+                className="flex items-center space-x-1.5 bg-gradient-to-r from-teal-600 to-teal-700 hover:from-teal-700 hover:to-teal-800 text-white text-xs font-semibold px-3.5 py-2.5 rounded-xl shadow-xs hover:shadow-md transition duration-200 cursor-pointer"
+                id="login_trigger_btn"
+              >
+                <LogIn className="w-3.5 h-3.5" />
+                <span>Sign In / Join</span>
+              </button>
+            )}
+          </div>
+        </div>
+      </header>
+
+      {/* NAVIGATION TABS */}
+      <div className="bg-white border-b border-slate-200 shadow-2xs" id="nav_tabs_bar">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+          <nav className="flex space-x-1 sm:space-x-4 py-2 overflow-x-auto scrollbar-none" aria-label="Tabs">
+            <button
+              onClick={() => setActiveTab('chat')}
+              className={`flex items-center space-x-2 px-3 sm:px-4 py-2.5 rounded-lg text-sm font-medium transition cursor-pointer shrink-0 ${
+                activeTab === 'chat'
+                  ? 'bg-teal-600 text-white shadow-xs'
+                  : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+              }`}
+              id="tab_chat"
+            >
+              <MessageSquare className="w-4 h-4" />
+              <span>AI Study Chat</span>
+            </button>
+
+            <button
+              onClick={() => setActiveTab('revision')}
+              className={`flex items-center space-x-2 px-3 sm:px-4 py-2.5 rounded-lg text-sm font-medium transition cursor-pointer shrink-0 ${
+                activeTab === 'revision'
+                  ? 'bg-teal-600 text-white shadow-xs'
+                  : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+              }`}
+              id="tab_revision"
+            >
+              <GraduationCap className="w-4 h-4" />
+              <span className="flex items-center gap-1.5">
+                Revision Hub
+                <span className="inline-flex items-center px-1.5 py-0.2 text-[10px] font-bold bg-amber-100 text-amber-800 rounded-full animate-pulse">
+                  NEW
+                </span>
+              </span>
+            </button>
+
+            <button
+              onClick={() => setActiveTab('compare')}
+              className={`flex items-center space-x-2 px-3 sm:px-4 py-2.5 rounded-lg text-sm font-medium transition cursor-pointer shrink-0 ${
+                activeTab === 'compare'
+                  ? 'bg-teal-600 text-white shadow-xs'
+                  : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+              }`}
+              id="tab_compare"
+            >
+              <ArrowRightLeft className="w-4 h-4" />
+              <span>Drug Comparison</span>
+            </button>
+
+            <button
+              onClick={() => setActiveTab('quiz')}
+              className={`flex items-center space-x-2 px-3 sm:px-4 py-2.5 rounded-lg text-sm font-medium transition cursor-pointer shrink-0 ${
+                activeTab === 'quiz'
+                  ? 'bg-teal-600 text-white shadow-xs'
+                  : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+              }`}
+              id="tab_quiz"
+            >
+              <Layers className="w-4 h-4" />
+              <span>Quizzes & Flashcards</span>
+            </button>
+
+            <button
+              onClick={() => setActiveTab('cases')}
+              className={`flex items-center space-x-2 px-3 sm:px-4 py-2.5 rounded-lg text-sm font-medium transition cursor-pointer shrink-0 ${
+                activeTab === 'cases'
+                  ? 'bg-teal-600 text-white shadow-xs'
+                  : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+              }`}
+              id="tab_cases"
+            >
+              <BookOpen className="w-4 h-4" />
+              <span>Clinical Cases</span>
+            </button>
+
+            <button
+              onClick={() => setActiveTab('calculators')}
+              className={`flex items-center space-x-2 px-3 sm:px-4 py-2.5 rounded-lg text-sm font-medium transition cursor-pointer shrink-0 ${
+                activeTab === 'calculators'
+                  ? 'bg-teal-600 text-white shadow-xs'
+                  : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+              }`}
+              id="tab_calculators"
+            >
+              <Calculator className="w-4 h-4" />
+              <span>Clinical Calculators</span>
+            </button>
+
+            <button
+              onClick={() => setActiveTab('timer')}
+              className={`flex items-center space-x-2 px-3 sm:px-4 py-2.5 rounded-lg text-sm font-medium transition cursor-pointer shrink-0 ${
+                activeTab === 'timer'
+                  ? 'bg-teal-600 text-white shadow-xs'
+                  : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+              }`}
+              id="tab_timer"
+            >
+              <Timer className="w-4 h-4" />
+              <span>Study Timer & Prompts</span>
+            </button>
+          </nav>
+        </div>
+      </div>
+
+      {/* CORE CONTENT LAYOUT */}
+      <main className="flex-1 max-w-7xl w-full mx-auto p-4 sm:p-6 lg:p-8 flex flex-col" id="workspace_content">
+        
+        {/* TAB 1: AI STUDY CHAT */}
+        {activeTab === 'chat' && (
+          <div className="flex-1 grid grid-cols-1 lg:grid-cols-4 gap-6" id="chat_view_grid">
+            
+            {/* Mobile Study Config Toggle */}
+            <div className="lg:hidden w-full" id="tutor_mobile_config_toggle">
+              <button
+                onClick={() => setShowTutorConfig(!showTutorConfig)}
+                className="w-full flex items-center justify-between p-3.5 bg-white hover:bg-slate-50 border border-slate-200 rounded-xl shadow-2xs transition-all cursor-pointer"
+              >
+                <div className="flex items-center space-x-2.5 text-left">
+                  <div className="p-1.5 bg-teal-50 text-teal-700 rounded-lg">
+                    <Sparkles className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <h4 className="text-xs font-bold text-slate-900 uppercase tracking-wider">AI Tutor Configuration</h4>
+                    <p className="text-[11px] text-slate-500">
+                      Active: <span className="font-semibold text-teal-600">{chatMode === 'general' ? 'Concepts Explainer' : chatMode === 'calculations' ? 'Math Step-by-Step' : 'Lecture Summarizer'}</span>
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center space-x-1.5 text-xs text-slate-500 bg-slate-50 px-2.5 py-1 rounded-lg border border-slate-100">
+                  <span>{showTutorConfig ? 'Hide settings' : 'Change mode'}</span>
+                  <ChevronDown className={`w-3.5 h-3.5 transition-transform duration-200 ${showTutorConfig ? 'rotate-180' : ''}`} />
+                </div>
+              </button>
+            </div>
+
+            {/* Left Column - Study Config */}
+            <div className={`lg:col-span-1 space-y-6 ${showTutorConfig ? 'block' : 'hidden lg:block'}`}>
+              <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-2xs">
+                <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wider mb-3">Tutor Mode</h3>
+                <div className="space-y-2">
+                  <button
+                    onClick={() => setChatMode('general')}
+                    className={`w-full flex items-center justify-between p-3 rounded-lg border text-left transition ${
+                      chatMode === 'general'
+                        ? 'border-teal-500 bg-teal-50/50 text-teal-900'
+                        : 'border-slate-200 hover:bg-slate-50 text-slate-700'
+                    }`}
+                  >
+                    <div className="flex items-center space-x-3">
+                      <Sparkles className="w-4 h-4 text-teal-600" />
+                      <div>
+                        <p className="text-sm font-semibold">General Explainer</p>
+                        <p className="text-xs text-slate-500">Concepts, mechanism, pharmacokinetics</p>
+                      </div>
+                    </div>
+                    {chatMode === 'general' && <Check className="w-4 h-4 text-teal-600" />}
+                  </button>
+
+                  <button
+                    onClick={() => setChatMode('calculations')}
+                    className={`w-full flex items-center justify-between p-3 rounded-lg border text-left transition ${
+                      chatMode === 'calculations'
+                        ? 'border-teal-500 bg-teal-50/50 text-teal-900'
+                        : 'border-slate-200 hover:bg-slate-50 text-slate-700'
+                    }`}
+                  >
+                    <div className="flex items-center space-x-3">
+                      <Calculator className="w-4 h-4 text-teal-600" />
+                      <div>
+                        <p className="text-sm font-semibold">Math Step-by-Step</p>
+                        <p className="text-xs text-slate-500">Equations & detailed conversions</p>
+                      </div>
+                    </div>
+                    {chatMode === 'calculations' && <Check className="w-4 h-4 text-teal-600" />}
+                  </button>
+
+                  <button
+                    onClick={() => setChatMode('notes')}
+                    className={`w-full flex items-center justify-between p-3 rounded-lg border text-left transition ${
+                      chatMode === 'notes'
+                        ? 'border-teal-500 bg-teal-50/50 text-teal-900'
+                        : 'border-slate-200 hover:bg-slate-50 text-slate-700'
+                    }`}
+                  >
+                    <div className="flex items-center space-x-3">
+                      <ClipboardList className="w-4 h-4 text-teal-600" />
+                      <div>
+                        <p className="text-sm font-semibold">Lecture Summarizer</p>
+                        <p className="text-xs text-slate-500">Extract high-yield facts & Qs</p>
+                      </div>
+                    </div>
+                    {chatMode === 'notes' && <Check className="w-4 h-4 text-teal-600" />}
+                  </button>
+                </div>
+              </div>
+
+              {/* Instant Study Prompts */}
+              <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-2xs">
+                <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wider mb-3">Suggested Topics</h3>
+                <div className="space-y-2">
+                  {SUGGESTIONS.map((sug, idx) => (
+                    <button
+                      key={idx}
+                      onClick={() => {
+                        setChatMode(sug.mode as any);
+                        handleSendMessage(sug.text);
+                      }}
+                      className="w-full text-left text-xs font-medium text-slate-600 hover:text-teal-700 p-2.5 bg-slate-50 hover:bg-teal-50/30 rounded-lg border border-slate-100 transition flex items-start gap-2"
+                    >
+                      <ChevronRight className="w-3.5 h-3.5 text-teal-500 shrink-0 mt-0.5" />
+                      <span>{sug.text}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Study safety notice */}
+              <div className="bg-teal-50 border border-teal-100 rounded-xl p-3 text-xs text-teal-850 flex items-start gap-2.5">
+                <AlertTriangle className="w-4 h-4 text-teal-700 shrink-0 mt-0.5" />
+                <div>
+                  <p className="font-bold">Clinical Safety Notice</p>
+                  <p className="mt-0.5 leading-relaxed text-slate-700">
+                    Always cross-verify clinical info with local institutional guidelines. Do not diagnose or prescribe.
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            {/* Right Column - Conversational Pane */}
+            <div className="lg:col-span-3 bg-white rounded-xl border border-slate-200 flex flex-col shadow-sm h-[600px]" id="chat_panel">
+              {/* Top Banner inside Pane */}
+              <div className="px-4 py-3 border-b border-slate-200 bg-slate-50 flex items-center justify-between rounded-t-xl">
+                <div className="flex items-center space-x-2">
+                  <div className="w-2 h-2 rounded-full bg-teal-500 animate-pulse"></div>
+                  <span className="text-xs font-semibold text-slate-600 uppercase tracking-wider">
+                    {chatMode === 'general' ? 'General Pharmacy Explainer' : chatMode === 'calculations' ? 'Math Tutor Mode' : 'Lecture Notes Processor'}
+                  </span>
+                </div>
+                <button
+                  onClick={() => {
+                    if (confirm("Clear study chat history?")) {
+                      setMessages([
+                        {
+                          id: 'welcome',
+                          role: 'assistant',
+                          content: getWelcomeMessage(user),
+                          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+                        }
+                      ]);
+                    }
+                  }}
+                  className="text-xs font-semibold text-red-600 hover:text-red-700 flex items-center space-x-1"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Reset Conversation</span>
+                </button>
+              </div>
+ 
+              {/* Messages Area */}
+              <div className="flex-1 overflow-y-auto p-4 space-y-4" id="chat_messages">
+                {messages.map((msg) => (
+                  <div
+                    key={msg.id}
+                    className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}
+                  >
+                    <div
+                      className={`max-w-[85%] rounded-2xl px-4 py-3 text-sm shadow-2xs leading-relaxed ${
+                        msg.role === 'user'
+                          ? 'bg-teal-600 text-white rounded-tr-none'
+                          : 'bg-slate-50 border border-slate-200 text-slate-800 rounded-tl-none'
+                      }`}
+                    >
+                      {/* Message Content rendered cleanly */}
+                      <div className="font-sans">
+                        {msg.role === 'user' ? (
+                          <div className="whitespace-pre-wrap">{msg.content}</div>
+                        ) : (
+                          <AIResponseRenderer content={msg.content} />
+                        )}
+                      </div>
+                      
+                      <div className={`mt-2 text-[10px] flex items-center justify-end ${
+                        msg.role === 'user' ? 'text-teal-150' : 'text-slate-400'
+                       }`}>
+                        <Clock className="w-3 h-3 mr-1" />
+                        {msg.timestamp}
+                      </div>
+                    </div>
+                  </div>
+                ))}
+ 
+                {isChatLoading && (
+                  <div className="flex justify-start">
+                    <div className="bg-slate-50 border border-slate-200 rounded-2xl rounded-tl-none px-4 py-3 text-sm shadow-2xs text-slate-600 flex items-center space-x-2">
+                      <Loader2 className="w-4 h-4 animate-spin text-teal-600 animate-infinite" />
+                      <span className="font-medium">Pharmora is formulating response...</span>
+                    </div>
+                  </div>
+                )}
+                <div ref={chatEndRef} />
+              </div>
+
+              {/* Input Area */}
+              <div className="p-4 border-t border-slate-200 bg-slate-50/50 rounded-b-xl">
+                <div className="flex items-center space-x-2">
+                  <input
+                    type="text"
+                    value={inputMessage}
+                    onChange={(e) => setInputMessage(e.target.value)}
+                    onKeyDown={(e) => e.key === 'Enter' && handleSendMessage()}
+                    placeholder={
+                      chatMode === 'general'
+                        ? 'Ask about standard drugs, diseases, mechanisms...'
+                        : chatMode === 'calculations'
+                        ? 'Input dosage calculation details (e.g. "Calculate weight-based pediatric dose of amoxicillin...")'
+                        : 'Paste notes by clicking "Analyze Lecture Notes" above or explain here...'
+                    }
+                    className="flex-1 bg-white border border-slate-300 rounded-xl px-4 py-3 text-sm focus:outline-hidden focus:ring-2 focus:ring-teal-500 focus:border-transparent placeholder-slate-400 shadow-3xs"
+                    disabled={isChatLoading}
+                  />
+                  <button
+                    onClick={() => handleSendMessage()}
+                    disabled={isChatLoading || !inputMessage.trim()}
+                    className="p-3 bg-teal-600 text-white rounded-xl shadow-xs hover:bg-teal-700 disabled:bg-slate-200 disabled:text-slate-400 transition"
+                  >
+                    <Send className="w-4 h-4" />
+                  </button>
+                </div>
+                <div className="flex justify-between items-center mt-2.5 px-1">
+                  <p className="text-[11px] text-slate-400">
+                    💡 <span className="font-medium">Pro-tip:</span> Specify if you prefer bullet points or a comparison format.
+                  </p>
+                  <button
+                    onClick={() => setShowNotesModal(true)}
+                    className="md:hidden text-xs text-teal-600 font-semibold hover:underline"
+                  >
+                    + Paste Lecture Notes
+                  </button>
+                </div>
+              </div>
+
+            </div>
+
+          </div>
+        )}
+
+        {/* TAB: REVISION HUB (FINAL-YEAR BOARD EXAM REVISION) */}
+        {activeTab === 'revision' && (
+          <div className="space-y-6" id="revision_hub_workspace">
+            
+            {/* OVERVIEW STATS & PROGRESS TRACKER */}
+            <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+              <div className="bg-gradient-to-br from-teal-600 to-teal-850 text-white rounded-2xl p-5 shadow-sm flex items-center justify-between relative overflow-hidden">
+                <div className="z-10">
+                  <p className="text-xs uppercase font-bold text-teal-150">Study Streak</p>
+                  <h3 className="text-2xl font-black mt-1 flex items-center gap-1.5">
+                    <Flame className="w-6 h-6 text-amber-400 fill-amber-400 animate-bounce" />
+                    {revisionStreak} Days Active
+                  </h3>
+                  <p className="text-[11px] text-teal-100 mt-1">Keep studying daily to maintain the habit!</p>
+                </div>
+                <div className="absolute right-[-10px] bottom-[-10px] opacity-10">
+                  <Flame className="w-32 h-32 text-white" />
+                </div>
+                <div className="z-10 flex flex-col gap-1.5">
+                  <button 
+                    onClick={() => setRevisionStreak(prev => prev + 1)}
+                    className="bg-white/10 hover:bg-white/20 text-white px-2 py-1 rounded text-xs font-semibold transition cursor-pointer"
+                  >
+                    + Log Day
+                  </button>
+                  <button 
+                    onClick={() => setRevisionStreak(0)}
+                    className="text-[10px] text-teal-200 hover:text-white underline transition cursor-pointer"
+                  >
+                    Reset
+                  </button>
+                </div>
+              </div>
+
+              <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-2xs flex items-center justify-between">
+                <div className="space-y-1">
+                  <p className="text-xs uppercase font-bold text-slate-400">Board Exam Readiness</p>
+                  <h3 className="text-2xl font-extrabold text-slate-900">{revisionProgress}%</h3>
+                  <div className="w-32 bg-slate-100 h-2 rounded-full overflow-hidden mt-1.5">
+                    <div 
+                      className="bg-teal-600 h-full transition-all duration-500" 
+                      style={{ width: `${revisionProgress}%` }}
+                    />
+                  </div>
+                </div>
+                <div className="p-3 bg-teal-50 text-teal-700 rounded-xl">
+                  <Trophy className="w-6 h-6" />
+                </div>
+                <div className="flex flex-col gap-1">
+                  <button 
+                    onClick={() => setRevisionProgress(prev => Math.min(100, prev + 5))}
+                    className="bg-teal-50 hover:bg-teal-100 text-teal-700 p-1 rounded transition text-xs font-bold"
+                  >
+                    ▲ 5%
+                  </button>
+                  <button 
+                    onClick={() => setRevisionProgress(prev => Math.max(0, prev - 5))}
+                    className="bg-slate-50 hover:bg-slate-100 text-slate-500 p-1 rounded transition text-xs font-bold"
+                  >
+                    ▼ 5%
+                  </button>
+                </div>
+              </div>
+
+              <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-2xs col-span-1 md:col-span-2">
+                <p className="text-xs uppercase font-bold text-slate-400 mb-1.5">Weakness Diagnosis (Based on Quiz Performance)</p>
+                <div className="flex flex-wrap gap-2">
+                  {mcqWeakAreas.map((area, idx) => (
+                    <span key={idx} className="inline-flex items-center gap-1.5 px-3 py-1 bg-red-550/10 text-red-900 rounded-full text-xs font-semibold border border-red-100">
+                      <ShieldAlert className="w-3.5 h-3.5 text-red-600" />
+                      {area}
+                    </span>
+                  ))}
+                  <button 
+                    onClick={() => {
+                      const newTopic = prompt("Enter a new weak area topic to monitor:");
+                      if (newTopic) setMcqWeakAreas(prev => [...prev, newTopic]);
+                    }}
+                    className="text-xs text-teal-600 font-bold hover:underline"
+                  >
+                    + Add Topic
+                  </button>
+                </div>
+                <p className="text-[11px] text-slate-500 mt-2 leading-relaxed">
+                  💡 <span className="font-bold">AI Diagnosis:</span> Your scores suggest focusing on aminoglycoside clearance thresholds and therapeutic drug monitoring (TDM).
+                </p>
+              </div>
+            </div>
+
+            {/* SUB-TABS NAVIGATION */}
+            <div className="flex space-x-1 border-b border-slate-200 overflow-x-auto scrollbar-none pb-px" id="revision_sub_tabs">
+              {[
+                { id: 'notes', label: 'Revision Notes', icon: BookOpen },
+                { id: 'mcq', label: 'Past Exam MCQs', icon: ClipboardList },
+                { id: 'osce', label: 'OSCE Viva Simulator', icon: UserCheck },
+                { id: 'charts', label: 'Drug Charts', icon: Layers },
+                { id: 'mnemonics', label: 'Mnemonics List', icon: Lightbulb }
+              ].map((sub) => {
+                const IconComp = sub.icon;
+                return (
+                  <button
+                    key={sub.id}
+                    onClick={() => {
+                      setActiveHubSubTab(sub.id as any);
+                      setSelectedRevisionNote(null);
+                    }}
+                    className={`flex items-center gap-2 px-4 py-3 border-b-2 text-sm font-semibold transition cursor-pointer shrink-0 ${
+                      activeHubSubTab === sub.id
+                        ? 'border-teal-600 text-teal-700 bg-teal-50/10'
+                        : 'border-transparent text-slate-600 hover:text-slate-900 hover:border-slate-300'
+                    }`}
+                  >
+                    <IconComp className="w-4 h-4" />
+                    <span>{sub.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* SUB-TAB CONTENTS */}
+            
+            {/* 1. LECTURE / REVISION NOTES LIST */}
+            {activeHubSubTab === 'notes' && (
+              <div className="grid grid-cols-1 lg:grid-cols-3 gap-6" id="revision_notes_container">
+                
+                {/* Notes List Column */}
+                <div className="lg:col-span-1 space-y-4">
+                  <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-3xs">
+                    <h4 className="text-xs font-bold uppercase text-slate-500 mb-3">Filter Curriculum</h4>
+                    
+                    {/* Search Field */}
+                    <div className="relative mb-3">
+                      <Search className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
+                      <input 
+                        type="text"
+                        placeholder="Search revision notes..."
+                        value={revisionSearch}
+                        onChange={(e) => setRevisionSearch(e.target.value)}
+                        className="w-full bg-white border border-slate-250 rounded-lg pl-9 pr-4 py-2 text-xs focus:outline-hidden focus:ring-2 focus:ring-teal-500 placeholder-slate-400"
+                      />
+                    </div>
+
+                    {/* Course Filter Buttons */}
+                    <div className="space-y-1.5">
+                      {['ALL', 'CLIN401', 'PKN302', 'PATH450', 'ADV501'].map((code) => (
+                        <button
+                          key={code}
+                          onClick={() => setSelectedCourseFilter(code)}
+                          className={`w-full text-left text-xs px-3 py-2 rounded-lg transition-all ${
+                            selectedCourseFilter === code 
+                              ? 'bg-teal-50 text-teal-850 font-bold border-l-4 border-teal-600'
+                              : 'text-slate-650 hover:bg-slate-50'
+                          }`}
+                        >
+                          {code === 'ALL' ? 'All Core Subjects' : `${code} Lecture Series`}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Add Document Action Trigger */}
+                  <button
+                    onClick={() => setShowAddDocModal(true)}
+                    className="w-full bg-teal-650 hover:bg-teal-750 text-white font-semibold text-xs py-2.5 px-4 rounded-xl shadow-xs transition flex items-center justify-center gap-2 cursor-pointer border border-teal-600"
+                    id="add_document_trigger_btn"
+                  >
+                    <Plus className="w-4 h-4" />
+                    <span>Add Custom Document</span>
+                  </button>
+
+                  {/* Available Lectures List */}
+                  <div className="space-y-2 max-h-[400px] overflow-y-auto pr-1">
+                    {revisionNotesList
+                      .filter(note => selectedCourseFilter === 'ALL' || note.courseCode === selectedCourseFilter)
+                      .filter(note => 
+                        note.topic.toLowerCase().includes(revisionSearch.toLowerCase()) || 
+                        note.content.toLowerCase().includes(revisionSearch.toLowerCase())
+                      )
+                      .map((note) => {
+                        const isBookmarked = bookmarkedNoteIds.includes(note.id);
+                        const isDownloaded = downloadedNoteIds.includes(note.id);
+                        return (
+                          <div
+                            key={note.id}
+                            onClick={() => setSelectedRevisionNote(note)}
+                            className={`p-3.5 rounded-xl border cursor-pointer transition ${
+                              selectedRevisionNote?.id === note.id
+                                ? 'bg-teal-50/20 border-teal-400 ring-1 ring-teal-400 shadow-3xs'
+                                : 'bg-white hover:bg-slate-50 border-slate-200'
+                            }`}
+                          >
+                            <div className="flex justify-between items-start">
+                              <span className="text-[10px] font-bold uppercase tracking-wider text-teal-700 bg-teal-50 border border-teal-100 px-2 py-0.5 rounded-md">
+                                {note.courseCode}
+                              </span>
+                              <div className="flex space-x-1.5" onClick={(e) => e.stopPropagation()}>
+                                <button 
+                                  onClick={() => {
+                                    if (isBookmarked) {
+                                      setBookmarkedNoteIds(prev => prev.filter(id => id !== note.id));
+                                    } else {
+                                      setBookmarkedNoteIds(prev => [...prev, note.id]);
+                                    }
+                                  }}
+                                  className={`p-1 rounded hover:bg-slate-100 ${isBookmarked ? 'text-amber-500' : 'text-slate-350'}`}
+                                  title="Bookmark Topic"
+                                >
+                                  <Bookmark className="w-3.5 h-3.5 fill-current" />
+                                </button>
+                                <button 
+                                  onClick={() => {
+                                    if (isDownloaded) {
+                                      setDownloadedNoteIds(prev => prev.filter(id => id !== note.id));
+                                    } else {
+                                      setDownloadedNoteIds(prev => [...prev, note.id]);
+                                      alert(`✨ Topic "${note.topic}" downloaded. Available offline in cached local memory.`);
+                                    }
+                                  }}
+                                  className={`p-1 rounded hover:bg-slate-100 ${isDownloaded ? 'text-teal-600' : 'text-slate-350'}`}
+                                  title="Available Offline"
+                                >
+                                  <Download className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            </div>
+                            <h5 className="font-bold text-slate-900 text-xs mt-2">{note.topic}</h5>
+                            <p className="text-[11px] text-slate-500 mt-1 line-clamp-2">{note.content}</p>
+                            <div className="flex items-center gap-1.5 text-[10px] text-slate-400 mt-2.5">
+                              <span className="font-medium">By Prof. {note.lecturer}</span>
+                              <span>•</span>
+                              <span>{note.level}</span>
+                            </div>
+                          </div>
+                        );
+                      })}
+                  </div>
+                </div>
+
+                {/* Note Contents Details / AI Summarizer Column */}
+                <div className="lg:col-span-2">
+                  {selectedRevisionNote ? (
+                    <div className="bg-white rounded-xl border border-slate-200 p-6 shadow-sm space-y-6">
+                      
+                      {/* Note Header */}
+                      <div className="border-b border-slate-150 pb-4 flex flex-col sm:flex-row justify-between items-start gap-4">
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <span className="text-xs font-bold text-teal-800 bg-teal-50 px-2.5 py-0.5 rounded-full border border-teal-100">
+                              {selectedRevisionNote.courseCode}: {selectedRevisionNote.courseTitle}
+                            </span>
+                            {downloadedNoteIds.includes(selectedRevisionNote.id) && (
+                              <span className="text-[10px] bg-emerald-50 text-emerald-800 px-2 py-0.5 border border-emerald-100 rounded-md font-bold flex items-center gap-1">
+                                <span className="w-1.5 h-1.5 bg-emerald-500 rounded-full"></span>
+                                Offline Cached
+                              </span>
+                            )}
+                          </div>
+                          <h3 className="text-lg font-bold text-slate-900 mt-2">{selectedRevisionNote.topic}</h3>
+                          <p className="text-xs text-slate-500 mt-1">Lecturer: {selectedRevisionNote.lecturer} | Level: {selectedRevisionNote.level}</p>
+                        </div>
+                        
+                        {/* Interactive Export & Action Buttons */}
+                        <div className="flex flex-wrap gap-2 shrink-0">
+                          <button
+                            onClick={() => setShowAddDocModal(true)}
+                            className="bg-teal-600 hover:bg-teal-700 text-white px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 shadow-sm cursor-pointer border border-teal-500"
+                            id="add_new_document_header_btn"
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                            <span>Add New Document</span>
+                          </button>
+
+                          <button
+                            onClick={() => window.print()}
+                            className="bg-white hover:bg-slate-50 border border-slate-250 text-slate-700 px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 shadow-3xs"
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                            <span>Export PDF / Print</span>
+                          </button>
+                          
+                          <button
+                            onClick={async () => {
+                              try {
+                                await navigator.share({
+                                  title: `Pharmora Revision Note: ${selectedRevisionNote.topic}`,
+                                  text: selectedRevisionNote.content
+                                });
+                              } catch {
+                                alert(`Revision notes copied to study share workspace clipboard!`);
+                                navigator.clipboard.writeText(selectedRevisionNote.content);
+                              }
+                            }}
+                            className="bg-white hover:bg-slate-50 border border-slate-250 text-slate-700 px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 shadow-3xs"
+                          >
+                            <Share2 className="w-3.5 h-3.5" />
+                            <span>Share</span>
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Main Note Text Content */}
+                      <div className="space-y-4">
+                        <h4 className="text-xs uppercase font-bold text-slate-400 tracking-wider">Lecture Content & Notes</h4>
+                        <div className="bg-slate-50/50 p-4 rounded-xl border border-slate-150 max-h-[250px] overflow-y-auto text-sm text-slate-750 leading-relaxed whitespace-pre-wrap">
+                          {selectedRevisionNote.content}
+                        </div>
+                      </div>
+
+                      {/* AI SMART SUMMARIZATION BOARD */}
+                      <div className="border-t border-slate-150 pt-5 space-y-4">
+                        <div className="flex items-center justify-between">
+                          <div className="flex items-center space-x-2">
+                            <Sparkles className="w-5 h-5 text-teal-600 animate-pulse" />
+                            <h4 className="text-sm font-bold text-slate-900">AI-Generated Smart Summary</h4>
+                          </div>
+                          
+                          {!smartSummaries[selectedRevisionNote.id] && (
+                            <button
+                              onClick={() => handleGenerateSmartSummary(selectedRevisionNote)}
+                              disabled={isSummarizing}
+                              className="bg-teal-600 hover:bg-teal-700 text-white font-semibold text-xs px-4 py-2 rounded-lg shadow-sm transition flex items-center gap-1.5"
+                            >
+                              {isSummarizing ? (
+                                <>
+                                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                  <span>Synthesizing...</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Sparkles className="w-3.5 h-3.5" />
+                                  <span>Generate Smart Summary</span>
+                                </>
+                              )}
+                            </button>
+                          )}
+                        </div>
+
+                        {/* Rendering Summary Result */}
+                        {smartSummaries[selectedRevisionNote.id] ? (
+                          <div className="bg-teal-50/20 border border-teal-200/60 rounded-xl p-5 shadow-3xs relative">
+                            <div className="absolute top-3 right-3 text-[10px] text-teal-700 uppercase font-black tracking-wider flex items-center gap-1">
+                              <span className="w-1.5 h-1.5 bg-teal-500 rounded-full animate-ping"></span>
+                              Pharmora AI Summary
+                            </div>
+                            <AIResponseRenderer content={smartSummaries[selectedRevisionNote.id]} />
+                            <button
+                              onClick={() => handleGenerateSmartSummary(selectedRevisionNote)}
+                              disabled={isSummarizing}
+                              className="mt-4 text-xs text-teal-600 hover:text-teal-800 font-bold flex items-center gap-1 hover:underline"
+                            >
+                              <RefreshCw className={`w-3.5 h-3.5 ${isSummarizing ? 'animate-spin' : ''}`} />
+                              <span>Regenerate Summary</span>
+                            </button>
+                          </div>
+                        ) : (
+                          <div className="text-center py-8 border border-dashed border-slate-200 rounded-xl bg-slate-50/30">
+                            <Sparkles className="w-8 h-8 text-slate-350 mx-auto mb-2" />
+                            <p className="text-xs text-slate-500 font-medium">No smart summary generated yet.</p>
+                            <p className="text-[10px] text-slate-400 mt-1">Generate a board-exam summary optimized for high-yield monitoring parameters and drug warnings.</p>
+                          </div>
+                        )}
+                      </div>
+
+                    </div>
+                  ) : (
+                    <div className="bg-white rounded-xl border border-slate-200 p-12 text-center shadow-xs flex flex-col items-center justify-center space-y-4">
+                      <BookOpen className="w-12 h-12 text-slate-300 mx-auto" />
+                      <div>
+                        <h4 className="font-bold text-slate-900 text-base">Select a Lecture Note</h4>
+                        <p className="text-xs text-slate-500 max-w-sm mx-auto mt-1">
+                          Select any topic from the list to view original transcripts, bookmark for exams, or request Pharmora to compile an instant AI exam-summary.
+                        </p>
+                      </div>
+                      <div className="pt-2">
+                        <span className="text-xs text-slate-400 block mb-3">OR</span>
+                        <button
+                          onClick={() => setShowAddDocModal(true)}
+                          className="bg-teal-650 hover:bg-teal-750 text-white font-semibold text-xs py-2.5 px-5 rounded-xl shadow-xs transition flex items-center gap-2 cursor-pointer mx-auto border border-teal-600"
+                        >
+                          <Plus className="w-4 h-4" />
+                          <span>Ingest New Document / Notes</span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* 2. MCQ PAST EXAMS PRACTICE & SPACED REPETITION */}
+            {activeHubSubTab === 'mcq' && (
+              <div className="grid grid-cols-1 lg:grid-cols-3 gap-6" id="revision_mcq_container">
+                
+                {/* Active Question Panel */}
+                <div className="lg:col-span-2 space-y-4">
+                  <div className="bg-white rounded-xl border border-slate-200 p-6 shadow-sm">
+                    <div className="flex justify-between items-center border-b border-slate-150 pb-3 mb-5">
+                      <div className="flex items-center gap-2">
+                        <span className="p-1.5 bg-indigo-50 text-indigo-700 rounded-lg">
+                          <ClipboardList className="w-4 h-4" />
+                        </span>
+                        <div>
+                          <h4 className="font-bold text-slate-900 text-sm">Pharmacy Board Exam Past Questions</h4>
+                          <p className="text-[10px] text-slate-500">Spaced Repetition Engine</p>
+                        </div>
+                      </div>
+                      <span className="text-xs font-bold text-indigo-700 bg-indigo-50 px-2.5 py-0.5 rounded-full border border-indigo-150">
+                        Question {mcqIndex + 1} of {REVISION_MCQS.length}
+                      </span>
+                    </div>
+
+                    {/* Question Content */}
+                    <div className="space-y-4">
+                      <span className="inline-block bg-slate-100 text-slate-700 text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-md">
+                        Topic: {REVISION_MCQS[mcqIndex].courseCode}
+                      </span>
+                      <h3 className="font-bold text-slate-900 text-sm sm:text-base leading-relaxed">
+                        {REVISION_MCQS[mcqIndex].questionText}
+                      </h3>
+
+                      {/* Options Grid */}
+                      <div className="space-y-2.5 pt-2">
+                        {REVISION_MCQS[mcqIndex].options.map((option, idx) => {
+                          const isSelected = mcqSelectedOption === idx;
+                          const isCorrect = idx === REVISION_MCQS[mcqIndex].correctOptionIndex;
+                          
+                          let borderClass = "border-slate-200 hover:bg-slate-50";
+                          let bgClass = "bg-white";
+                          let textClass = "text-slate-800";
+
+                          if (mcqSubmitted) {
+                            if (isCorrect) {
+                              borderClass = "border-emerald-500 ring-2 ring-emerald-500";
+                              bgClass = "bg-emerald-50/40 text-emerald-900";
+                            } else if (isSelected) {
+                              borderClass = "border-rose-500 ring-2 ring-rose-500";
+                              bgClass = "bg-rose-50/40 text-rose-900";
+                            }
+                          } else if (isSelected) {
+                            borderClass = "border-teal-500 ring-2 ring-teal-500";
+                            bgClass = "bg-teal-50/20";
+                          }
+
+                          return (
+                            <button
+                              key={idx}
+                              onClick={() => !mcqSubmitted && setMcqSelectedOption(idx)}
+                              disabled={mcqSubmitted}
+                              className={`w-full text-left p-3.5 rounded-xl border flex items-center justify-between transition-all text-xs sm:text-sm cursor-pointer ${borderClass} ${bgClass}`}
+                            >
+                              <div className="flex items-start gap-3">
+                                <span className={`w-5 h-5 rounded-full border flex items-center justify-center font-bold text-xs ${
+                                  isSelected ? 'border-teal-600 bg-teal-600 text-white' : 'border-slate-300 bg-slate-50 text-slate-600'
+                                }`}>
+                                  {String.fromCharCode(65 + idx)}
+                                </span>
+                                <span className={textClass}>{option}</span>
+                              </div>
+                              {mcqSubmitted && isCorrect && <CheckCircle className="w-5 h-5 text-emerald-600 shrink-0 ml-2" />}
+                              {mcqSubmitted && isSelected && !isCorrect && <AlertTriangle className="w-5 h-5 text-rose-600 shrink-0 ml-2" />}
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      {/* Action Submission Buttons */}
+                      <div className="flex justify-between items-center pt-4 border-t border-slate-150 mt-6">
+                        <button
+                          onClick={() => {
+                            if (mcqIndex > 0) {
+                              setMcqIndex(prev => prev - 1);
+                              setMcqSelectedOption(null);
+                              setMcqSubmitted(false);
+                            }
+                          }}
+                          disabled={mcqIndex === 0}
+                          className="px-3.5 py-2 text-slate-500 hover:text-slate-900 border border-slate-200 hover:bg-slate-50 rounded-lg text-xs font-bold transition disabled:opacity-30 disabled:pointer-events-none"
+                        >
+                          ◀ Previous
+                        </button>
+
+                        {!mcqSubmitted ? (
+                          <button
+                            onClick={() => {
+                              if (mcqSelectedOption === null) {
+                                alert("Please select an answer option to proceed.");
+                                return;
+                              }
+                              setMcqSubmitted(true);
+                              const isCorrect = mcqSelectedOption === REVISION_MCQS[mcqIndex].correctOptionIndex;
+                              setMcqTotalAttempted(prev => prev + 1);
+                              if (isCorrect) {
+                                setMcqTotalCorrect(prev => prev + 1);
+                              } else {
+                                // Add to weak area dynamically
+                                const currentTopic = REVISION_MCQS[mcqIndex].courseCode;
+                                if (!mcqWeakAreas.includes(currentTopic)) {
+                                  setMcqWeakAreas(prev => [...prev, currentTopic]);
+                                }
+                              }
+                            }}
+                            className="bg-teal-600 hover:bg-teal-700 text-white px-5 py-2 rounded-lg text-xs font-bold transition shadow-sm"
+                          >
+                            Submit Answer
+                          </button>
+                        ) : (
+                          <button
+                            onClick={() => {
+                              if (mcqIndex < REVISION_MCQS.length - 1) {
+                                setMcqIndex(prev => prev + 1);
+                                setMcqSelectedOption(null);
+                                setMcqSubmitted(false);
+                              } else {
+                                alert("Congratulations! You completed the active revision bank study cycle. Keep practicing to maintain high retention!");
+                              }
+                            }}
+                            className="bg-indigo-600 hover:bg-indigo-700 text-white px-5 py-2 rounded-lg text-xs font-bold transition shadow-sm"
+                          >
+                            Next Question ▶
+                          </button>
+                        )}
+                      </div>
+
+                      {/* Diagnostic/Rational Explanation Callout */}
+                      {mcqSubmitted && (
+                        <div className="bg-indigo-50/60 border border-indigo-150 rounded-xl p-4 mt-4 space-y-1.5">
+                          <h5 className="font-extrabold text-xs uppercase tracking-wider text-indigo-900 flex items-center gap-1.5">
+                            <Lightbulb className="w-4 h-4 text-indigo-600" />
+                            Clinical Explanation & Rationale
+                          </h5>
+                          <p className="text-xs sm:text-sm text-indigo-950 leading-relaxed">
+                            {REVISION_MCQS[mcqIndex].explanation}
+                          </p>
+                        </div>
+                      )}
+
+                    </div>
+                  </div>
+                </div>
+
+                {/* Score Summary & Performance Analytics */}
+                <div className="lg:col-span-1 space-y-4">
+                  <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-sm space-y-4">
+                    <h4 className="text-xs font-bold uppercase text-slate-500 border-b border-slate-150 pb-2">Session Analytics</h4>
+                    
+                    <div className="flex justify-between items-center">
+                      <span className="text-xs font-medium text-slate-600">Revision Accuracy:</span>
+                      <span className="text-sm font-black text-slate-900">
+                        {mcqTotalAttempted > 0 ? Math.round((mcqTotalCorrect / mcqTotalAttempted) * 100) : 100}%
+                      </span>
+                    </div>
+
+                    <div className="flex justify-between items-center">
+                      <span className="text-xs font-medium text-slate-600">Correct Answers:</span>
+                      <span className="text-xs bg-emerald-50 text-emerald-800 font-bold px-2.5 py-0.5 border border-emerald-100 rounded-md">
+                        {mcqTotalCorrect} / {mcqTotalAttempted}
+                      </span>
+                    </div>
+
+                    <div className="flex justify-between items-center">
+                      <span className="text-xs font-medium text-slate-600">Weaknesses Triaged:</span>
+                      <span className="text-xs bg-red-50 text-red-800 font-bold px-2.5 py-0.5 border border-red-100 rounded-md">
+                        {mcqWeakAreas.length} Topics
+                      </span>
+                    </div>
+
+                    <div className="border-t border-slate-150 pt-3">
+                      <p className="text-[11px] text-slate-400 font-medium">
+                        💡 <span className="font-bold">Spaced Repetition Tip:</span> If you answer incorrectly, the corresponding topic is automatically added to your weakness tracker to prompt targeted review sessions.
+                      </p>
+                    </div>
+
+                    <button
+                      onClick={() => {
+                        setMcqIndex(0);
+                        setMcqSelectedOption(null);
+                        setMcqSubmitted(false);
+                        setMcqTotalCorrect(0);
+                        setMcqTotalAttempted(0);
+                      }}
+                      className="w-full bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs py-2 rounded-lg transition"
+                    >
+                      Reset Session Stats
+                    </button>
+                  </div>
+                </div>
+
+              </div>
+            )}
+
+            {/* 3. OSCE STATION VIVA SIMULATOR */}
+            {activeHubSubTab === 'osce' && (
+              <div className="grid grid-cols-1 lg:grid-cols-3 gap-6" id="osce_viva_container">
+                
+                {/* Scenario Selection & Details */}
+                <div className="lg:col-span-1 space-y-4">
+                  <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-3xs space-y-4">
+                    <h4 className="text-xs font-bold uppercase text-slate-500 border-b border-slate-150 pb-2">Active OSCE Stations</h4>
+                    <div className="space-y-2">
+                      {OSCE_STATIONS.map((st, idx) => (
+                        <button
+                          key={st.id}
+                          onClick={() => {
+                            setOsceIndex(idx);
+                            setOsceUserAnswer('');
+                            setOsceEvaluation('');
+                            setOsceShowRubric(false);
+                          }}
+                          className={`w-full text-left p-3 rounded-xl border transition ${
+                            osceIndex === idx 
+                              ? 'bg-teal-50/20 border-teal-500 font-bold text-teal-900 shadow-2xs'
+                              : 'bg-white hover:bg-slate-50 border-slate-200 text-slate-700'
+                          }`}
+                        >
+                          <div className="text-[10px] text-slate-400 font-semibold mb-1">STATION {idx + 1}</div>
+                          <div className="text-xs font-extrabold leading-tight">{st.title}</div>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 text-xs text-amber-950 space-y-2">
+                    <h5 className="font-extrabold uppercase flex items-center gap-1">
+                      <Lightbulb className="w-4 h-4 text-amber-600" />
+                      viva oral tips
+                    </h5>
+                    <p className="leading-relaxed">
+                      Always begin patient counseling sessions by verifying patient identity (using at least 2 identifiers) and checking for allergies. Explicitly state the medication name, indication, dosing regimen, and critical safety side effects.
+                    </p>
+                  </div>
+                </div>
+
+                {/* Patient Case Simulator Panel */}
+                <div className="lg:col-span-2 space-y-4">
+                  <div className="bg-white rounded-xl border border-slate-200 p-6 shadow-sm space-y-5">
+                    <div className="flex justify-between items-center border-b border-slate-150 pb-3">
+                      <div>
+                        <span className="text-[10px] bg-teal-50 border border-teal-200 px-2.5 py-0.5 rounded text-teal-800 font-black">Active OSCE Candidate Panel</span>
+                        <h3 className="text-base font-extrabold text-slate-900 mt-1">{OSCE_STATIONS[osceIndex].title}</h3>
+                      </div>
+                      <button
+                        onClick={() => setOsceShowRubric(!osceShowRubric)}
+                        className="text-xs font-semibold text-teal-600 hover:underline"
+                      >
+                        {osceShowRubric ? 'Hide Rubric' : 'Show Grading Rubric'}
+                      </button>
+                    </div>
+
+                    {/* Scenario Prompt */}
+                    <div className="space-y-2.5">
+                      <div className="bg-slate-50 p-4 rounded-xl border border-slate-150 space-y-2">
+                        <h5 className="font-extrabold text-xs uppercase text-slate-500">Case Scenario</h5>
+                        <p className="text-slate-800 text-sm leading-relaxed whitespace-pre-line">{OSCE_STATIONS[osceIndex].scenario}</p>
+                      </div>
+
+                      <div className="bg-indigo-50/40 p-4 rounded-xl border border-indigo-100 space-y-2">
+                        <h5 className="font-extrabold text-xs uppercase text-indigo-700">Student Instructions</h5>
+                        <div className="text-slate-800 text-sm leading-relaxed space-y-1">
+                          {OSCE_STATIONS[osceIndex].pharmacistTasks.map((task, tIdx) => (
+                            <p key={tIdx}>• {task}</p>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Grading Rubric Dropdown */}
+                    {osceShowRubric && (
+                      <div className="bg-teal-50/10 border border-teal-200 rounded-xl p-4 space-y-2 transition-all">
+                        <h5 className="font-bold text-xs uppercase text-teal-900">Required Grading Benchmarks</h5>
+                        <ul className="list-disc pl-5 text-xs text-slate-700 space-y-1">
+                          {OSCE_STATIONS[osceIndex].scoringRubric.map((rub, rIdx) => (
+                            <li key={rIdx}>{rub}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+
+                    {/* Response Input Box */}
+                    <div className="space-y-2">
+                      <label className="block text-xs font-extrabold text-slate-500 uppercase tracking-wider">Candidate Response & Counseling Verbalization:</label>
+                      <textarea
+                        value={osceUserAnswer}
+                        onChange={(e) => setOsceUserAnswer(e.target.value)}
+                        placeholder="Type exactly what you would say to the patient or examiner to address the instructions..."
+                        rows={5}
+                        className="w-full bg-white border border-slate-300 rounded-xl p-4 text-xs sm:text-sm focus:outline-hidden focus:ring-2 focus:ring-teal-500 shadow-3xs"
+                        disabled={osceIsEvaluating}
+                      />
+                    </div>
+
+                    {/* Submit and Feedback Actions */}
+                    <div className="flex justify-between items-center pt-3 border-t border-slate-150">
+                      <button
+                        onClick={() => {
+                          setOsceUserAnswer('');
+                          setOsceEvaluation('');
+                        }}
+                        className="text-xs font-semibold text-slate-500 hover:text-slate-900 hover:underline"
+                        disabled={osceIsEvaluating}
+                      >
+                        Clear Attempt
+                      </button>
+
+                      <button
+                        onClick={() => handleEvaluateOSCE(OSCE_STATIONS[osceIndex])}
+                        disabled={osceIsEvaluating || !osceUserAnswer.trim()}
+                        className="bg-teal-600 hover:bg-teal-700 disabled:bg-slate-200 disabled:text-slate-400 text-white font-semibold text-xs px-5 py-2.5 rounded-lg shadow-sm transition flex items-center gap-1.5 cursor-pointer"
+                      >
+                        {osceIsEvaluating ? (
+                          <>
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            <span>OSCE Examiner Evaluating...</span>
+                          </>
+                        ) : (
+                          <>
+                            <UserCheck className="w-3.5 h-3.5" />
+                            <span>Evaluate My Counseling Response</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+
+                    {/* OSCE AI Examiner Grading & Dialog Output */}
+                    {osceEvaluation && (
+                      <div className="border border-indigo-200 rounded-xl overflow-hidden mt-6 shadow-3xs">
+                        <div className="bg-indigo-50 border-b border-indigo-150 p-3.5 font-bold text-xs uppercase tracking-wider text-indigo-900 flex items-center justify-between">
+                          <span>OSCE AI Examiner Report Card</span>
+                          <span className="text-xs bg-indigo-650 text-white px-2 py-0.5 rounded font-black">Evaluation Completed</span>
+                        </div>
+                        <div className="p-5 bg-white space-y-4">
+                          <AIResponseRenderer content={osceEvaluation} />
+                        </div>
+                      </div>
+                    )}
+
+                  </div>
+                </div>
+
+              </div>
+            )}
+
+            {/* 4. DRUG CLASSIFICATION & COMPARISON CHARTS */}
+            {activeHubSubTab === 'charts' && (
+              <div className="space-y-4">
+                {/* Customizer Toolbar */}
+                <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 shadow-3xs">
+                  <div>
+                    <h3 className="font-bold text-slate-900 text-sm flex items-center gap-2">
+                      <Layers className="w-4 h-4 text-teal-650" />
+                      <span>Custom Clinical Drug Classifications</span>
+                    </h3>
+                    <p className="text-[11px] text-slate-500 font-medium">Add, remove, or customize drug categories to curate your specific clinical study matrices.</p>
+                  </div>
+                  <div className="flex items-center gap-2 w-full sm:w-auto shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setShowAddChartModal(true)}
+                      className="flex-1 sm:flex-initial flex items-center justify-center gap-1.5 bg-teal-650 hover:bg-teal-750 text-white text-xs font-bold px-3.5 py-2.5 rounded-xl transition cursor-pointer shadow-3xs"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>Add Classification</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleResetCharts}
+                      className="flex-1 sm:flex-initial flex items-center justify-center gap-1.5 bg-white hover:bg-slate-100 text-slate-600 border border-slate-200 text-xs font-bold px-3.5 py-2.5 rounded-xl transition cursor-pointer"
+                      title="Restore original preset drug classifications"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      <span>Reset Defaults</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div className="bg-white rounded-xl border border-slate-200 p-6 shadow-sm space-y-4">
+                  <div className="border-b border-slate-150 pb-3 flex items-center justify-between">
+                    <div>
+                      <h3 className="font-extrabold text-slate-900 text-base">High-Yield Pharmacology Classification Guide</h3>
+                      <p className="text-xs text-slate-500">Essential drug classes, core mechanisms, monitoring guidelines, and adverse reactions for licensing exams.</p>
+                    </div>
+                    <span className="text-xs bg-slate-100 border border-slate-200 text-slate-700 font-bold px-2.5 py-1 rounded-lg">
+                      {drugChartsList.length} Categories
+                    </span>
+                  </div>
+
+                  {drugChartsList.length === 0 ? (
+                    <div className="text-center py-10 border-2 border-dashed border-slate-200 rounded-xl bg-slate-50/50">
+                      <Layers className="w-10 h-10 text-slate-350 mx-auto mb-3" />
+                      <p className="text-sm font-bold text-slate-700">No drug classifications in your custom list</p>
+                      <p className="text-xs text-slate-400 mt-1 max-w-sm mx-auto">Click "Add Classification" above to create custom references, or reset to original presets.</p>
+                      <button
+                        type="button"
+                        onClick={handleResetCharts}
+                        className="mt-4 bg-teal-50 hover:bg-teal-100 text-teal-800 border border-teal-200 text-xs font-bold px-4 py-2 rounded-xl transition cursor-pointer"
+                      >
+                        Reset to Default List
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="overflow-x-auto rounded-xl border border-slate-200 shadow-3xs">
+                      <table className="w-full text-left border-collapse text-xs sm:text-sm">
+                        <thead>
+                          <tr className="bg-slate-100 border-b border-slate-250 text-slate-700 font-bold uppercase tracking-wider text-[10px]">
+                            <th className="p-3.5 font-extrabold">Drug Class</th>
+                            <th className="p-3.5 font-extrabold">Representative Drugs</th>
+                            <th className="p-3.5 font-extrabold">Core Mechanism of Action</th>
+                            <th className="p-3.5 font-extrabold">Critical Monitoring Parameters</th>
+                            <th className="p-3.5 font-extrabold text-rose-800">Black Box Warnings / Side Effects</th>
+                            <th className="p-3.5 font-extrabold text-center w-12">Actions</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-200">
+                          {drugChartsList.map((chart, idx) => (
+                            <tr key={idx} className={idx % 2 === 0 ? 'bg-white' : 'bg-slate-50/50'}>
+                              <td className="p-3.5 font-bold text-slate-950">
+                                <div>{chart.class}</div>
+                                <div className="text-[10px] text-slate-400 font-semibold">{chart.subclass}</div>
+                              </td>
+                              <td className="p-3.5 font-medium text-teal-800 bg-teal-50/10">{chart.drugs.join(', ')}</td>
+                              <td className="p-3.5 text-slate-700">{chart.mechanism}</td>
+                              <td className="p-3.5 text-slate-750 font-medium">{chart.monitoring}</td>
+                              <td className="p-3.5 text-rose-900 font-medium bg-rose-50/10">{chart.adverseEffects}</td>
+                              <td className="p-3.5 text-center">
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteDrugChart(idx)}
+                                  className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition cursor-pointer"
+                                  title="Remove from custom list"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+
+                  <p className="text-[11px] text-slate-400 mt-2">
+                    ⚠️ <span className="font-bold">Notice:</span> Dosing adjustments apply for patients with hepatic failure, renal compromise (GFR &lt; 30 mL/min), or pediatric age groups. Ensure local standards are reviewed prior to clinical administration.
+                  </p>
+                </div>
+              </div>
+            )}
+
+            {/* 5. PHARMACY MNEMONICS GUIDE */}
+            {activeHubSubTab === 'mnemonics' && (
+              <div className="space-y-4">
+                {/* Customizer Toolbar */}
+                <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 shadow-3xs">
+                  <div>
+                    <h3 className="font-bold text-slate-900 text-sm flex items-center gap-2">
+                      <Lightbulb className="w-4 h-4 text-amber-500 fill-amber-50" />
+                      <span>Custom Pharmacy Mnemonics</span>
+                    </h3>
+                    <p className="text-[11px] text-slate-500 font-medium">Add, remove, or revise clinical medical mnemonics for active recall and exam prep.</p>
+                  </div>
+                  <div className="flex items-center gap-2 w-full sm:w-auto shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setShowAddMnemonicModal(true)}
+                      className="flex-1 sm:flex-initial flex items-center justify-center gap-1.5 bg-teal-650 hover:bg-teal-750 text-white text-xs font-bold px-3.5 py-2.5 rounded-xl transition cursor-pointer shadow-3xs"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>Add Mnemonic</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleResetMnemonics}
+                      className="flex-1 sm:flex-initial flex items-center justify-center gap-1.5 bg-white hover:bg-slate-100 text-slate-600 border border-slate-200 text-xs font-bold px-3.5 py-2.5 rounded-xl transition cursor-pointer"
+                      title="Restore original preset mnemonics"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      <span>Reset Defaults</span>
+                    </button>
+                  </div>
+                </div>
+
+                {mnemonicsList.length === 0 ? (
+                  <div className="text-center py-12 border-2 border-dashed border-slate-200 rounded-xl bg-slate-50/50">
+                    <Lightbulb className="w-10 h-10 text-slate-350 mx-auto mb-3" />
+                    <p className="text-sm font-bold text-slate-700">No mnemonics in your list</p>
+                    <p className="text-xs text-slate-400 mt-1 max-w-sm mx-auto">Click "Add Mnemonic" above to create high-yield memory codes, or reset to original presets.</p>
+                    <button
+                      type="button"
+                      onClick={handleResetMnemonics}
+                      className="mt-4 bg-teal-50 hover:bg-teal-100 text-teal-800 border border-teal-200 text-xs font-bold px-4 py-2 rounded-xl transition cursor-pointer"
+                    >
+                      Reset to Default List
+                    </button>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6" id="mnemonics_workspace">
+                    {mnemonicsList.map((mnem, idx) => (
+                      <div key={idx} className="bg-white rounded-xl border border-slate-200 p-5 shadow-2xs hover:shadow-xs transition duration-200 flex flex-col justify-between relative group">
+                        <div>
+                          <div className="flex justify-between items-start mb-3">
+                            <span className="text-[10px] font-black uppercase text-amber-800 bg-amber-50 border border-amber-100 px-2.5 py-0.5 rounded">
+                              Mnemonic Guide
+                            </span>
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteMnemonic(idx)}
+                                className="opacity-0 group-hover:opacity-100 p-1 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-md transition duration-150 cursor-pointer"
+                                title="Delete Mnemonic"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                              <Lightbulb className="w-5 h-5 text-amber-500 fill-amber-100 shrink-0" />
+                            </div>
+                          </div>
+                          <h4 className="text-sm font-bold text-slate-950 pr-6 tracking-tight">{mnem.concept}</h4>
+                          <div className="text-xs font-extrabold text-teal-700 mt-2 bg-teal-50 border border-teal-100 px-3 py-1.5 rounded-lg leading-relaxed">{mnem.phrase}</div>
+                          
+                          <div className="border-t border-slate-100 mt-4 pt-4 space-y-1.5">
+                            <p className="text-[10px] uppercase font-black text-slate-400 tracking-wider">Clinical Application</p>
+                            <p className="text-xs sm:text-sm text-slate-750 leading-relaxed">{mnem.explanation}</p>
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+          </div>
+        )}
+
+        {/* TAB 2: DRUG COMPARISON */}
+        {activeTab === 'compare' && (
+          <div className="bg-white rounded-xl border border-slate-200 p-6 shadow-sm" id="comparison_workspace">
+            <div className="max-w-3xl mx-auto text-center mb-8">
+              <h2 className="text-2xl font-bold text-slate-900 tracking-tight">Chemical & Clinical Drug Comparison</h2>
+              <p className="text-slate-500 mt-1">
+                Enter any two drugs to generate a side-by-side comparative chart detailing their classes, mechanisms, clinical uses, and risks.
+              </p>
+            </div>
+
+            <form onSubmit={handleCompareDrugs} className="max-w-2xl mx-auto flex flex-col sm:flex-row items-center gap-4 mb-8">
+              <div className="w-full">
+                <label className="block text-xs font-bold uppercase text-slate-500 mb-1.5">Medicine A</label>
+                <input
+                  type="text"
+                  value={compareDrugA}
+                  onChange={(e) => setCompareDrugA(e.target.value)}
+                  placeholder="e.g. Metformin"
+                  className="w-full bg-white border border-slate-300 rounded-xl px-4 py-2.5 text-sm focus:outline-hidden focus:ring-2 focus:ring-teal-500 shadow-2xs font-semibold placeholder-slate-400"
+                  required
+                />
+              </div>
+
+              <div className="p-2 bg-slate-100 rounded-full border border-slate-200 shrink-0 mt-4 sm:mt-0">
+                <ArrowRightLeft className="w-5 h-5 text-slate-500" />
+              </div>
+
+              <div className="w-full">
+                <label className="block text-xs font-bold uppercase text-slate-500 mb-1.5">Medicine B</label>
+                <input
+                  type="text"
+                  value={compareDrugB}
+                  onChange={(e) => setCompareDrugB(e.target.value)}
+                  placeholder="e.g. Glipizide"
+                  className="w-full bg-white border border-slate-300 rounded-xl px-4 py-2.5 text-sm focus:outline-hidden focus:ring-2 focus:ring-teal-500 shadow-2xs font-semibold placeholder-slate-400"
+                  required
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={isCompareLoading}
+                className="w-full sm:w-auto self-end bg-teal-600 hover:bg-teal-700 text-white font-semibold text-sm px-6 py-2.5 rounded-xl shadow-md shadow-teal-50 transition cursor-pointer flex items-center justify-center space-x-2"
+              >
+                {isCompareLoading ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span>Analyzing...</span>
+                  </>
+                ) : (
+                  <span>Compare Drugs</span>
+                )}
+              </button>
+            </form>
+
+            {comparisonResult && (
+              <div className="border border-slate-200 rounded-xl overflow-hidden mt-8 shadow-xs" id="comparison_result_panel">
+                <div className="bg-slate-50 p-4 border-b border-slate-200 flex items-center justify-between">
+                  <h3 className="font-bold text-slate-900 text-base flex items-center gap-2">
+                    <ClipboardList className="w-5 h-5 text-teal-600" />
+                    {comparisonResult.title}
+                  </h3>
+                  <button
+                    onClick={() => copyToClipboard(JSON.stringify(comparisonResult, null, 2))}
+                    className="text-xs bg-white text-slate-700 font-semibold px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 flex items-center space-x-1"
+                  >
+                    <Copy className="w-3.5 h-3.5" />
+                    <span>{copiedText ? 'Copied!' : 'Copy Schema'}</span>
+                  </button>
+                </div>
+
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse min-w-[700px]">
+                    <thead>
+                      <tr className="bg-slate-100 text-xs font-bold text-slate-700 border-b border-slate-200">
+                        <th className="p-4 w-1/5">Clinical Criteria</th>
+                        {comparisonResult.drugs.map((drug, idx) => (
+                          <th key={idx} className="p-4 w-2/5 bg-teal-50/20 text-teal-900 text-sm font-bold">
+                            {drug.name}
+                          </th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-200 text-sm">
+                      <tr>
+                        <td className="p-4 font-semibold text-slate-600 bg-slate-50/50">Drug Class</td>
+                        {comparisonResult.drugs.map((drug, idx) => (
+                          <td key={idx} className="p-4 text-slate-800 font-medium">
+                            <span className="inline-block bg-teal-50 text-teal-800 text-xs font-semibold px-2.5 py-1 rounded-md border border-teal-100">
+                              {drug.drugClass}
+                            </span>
+                          </td>
+                        ))}
+                      </tr>
+                      <tr>
+                        <td className="p-4 font-semibold text-slate-600 bg-slate-50/50">Mechanism of Action</td>
+                        {comparisonResult.drugs.map((drug, idx) => (
+                          <td key={idx} className="p-4 text-slate-700 leading-relaxed">
+                            {drug.mechanism}
+                          </td>
+                        ))}
+                      </tr>
+                      <tr>
+                        <td className="p-4 font-semibold text-slate-600 bg-slate-50/50">Advantages</td>
+                        {comparisonResult.drugs.map((drug, idx) => (
+                          <td key={idx} className="p-4 text-emerald-800 font-medium bg-emerald-50/10">
+                            {drug.advantages}
+                          </td>
+                        ))}
+                      </tr>
+                      <tr>
+                        <td className="p-4 font-semibold text-slate-600 bg-slate-50/50">Disadvantages</td>
+                        {comparisonResult.drugs.map((drug, idx) => (
+                          <td key={idx} className="p-4 text-amber-800 font-medium bg-amber-50/10">
+                            {drug.disadvantages}
+                          </td>
+                        ))}
+                      </tr>
+                      <tr>
+                        <td className="p-4 font-semibold text-slate-600 bg-slate-50/50">Side Effects</td>
+                        {comparisonResult.drugs.map((drug, idx) => (
+                          <td key={idx} className="p-4 text-slate-700">
+                            {drug.sideEffects}
+                          </td>
+                        ))}
+                      </tr>
+                      <tr>
+                        <td className="p-4 font-semibold text-slate-600 bg-slate-50/50">Clinical Use</td>
+                        {comparisonResult.drugs.map((drug, idx) => (
+                          <td key={idx} className="p-4 text-slate-800">
+                            {drug.clinicalUse}
+                          </td>
+                        ))}
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+
+            {!comparisonResult && !isCompareLoading && (
+              <div className="text-center py-12 border-2 border-dashed border-slate-200 rounded-xl mt-8">
+                <ArrowRightLeft className="w-12 h-12 text-slate-350 mx-auto mb-3" />
+                <p className="text-slate-500 font-medium">Ready to analyze therapeutic alternatives</p>
+                <p className="text-xs text-slate-400 mt-1">Try Metformin vs Insulin Glargine or Lisinopril vs Losartan</p>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* TAB 3: QUIZZES & FLASHCARDS */}
+        {activeTab === 'quiz' && (
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6" id="quiz_view_grid">
+            
+            {/* Topic input column */}
+            <div className="lg:col-span-1 space-y-6">
+              <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-sm">
+                <h3 className="text-base font-bold text-slate-950 mb-4 flex items-center gap-2">
+                  <Layers className="w-5 h-5 text-teal-600" />
+                  Study Deck Generator
+                </h3>
+                <form onSubmit={handleGenerateQuiz} className="space-y-4">
+                  <div>
+                    <label className="block text-xs font-bold uppercase text-slate-500 mb-1.5">Topic / Drug Class</label>
+                    <input
+                      type="text"
+                      value={quizTopic}
+                      onChange={(e) => setQuizTopic(e.target.value)}
+                      placeholder="e.g. Beta Blockers, Heparin, Renal Excretion..."
+                      className="w-full bg-white border border-slate-300 rounded-xl px-4 py-2.5 text-sm focus:outline-hidden focus:ring-2 focus:ring-teal-500 shadow-2xs font-semibold placeholder-slate-400"
+                      required
+                    />
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={isQuizLoading}
+                    className="w-full bg-teal-600 hover:bg-teal-700 text-white font-semibold text-sm py-2.5 rounded-xl shadow-md shadow-teal-50 transition cursor-pointer flex items-center justify-center space-x-2"
+                  >
+                    {isQuizLoading ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                        <span>Generating Deck...</span>
+                      </>
+                    ) : (
+                      <span>Generate Quiz & Cards</span>
+                    )}
+                  </button>
+                </form>
+
+                <div className="border-t border-slate-150 mt-5 pt-4">
+                  <h4 className="text-xs font-bold uppercase text-slate-400 mb-2">Recommended study topics:</h4>
+                  <div className="flex flex-wrap gap-1.5">
+                    {['Statins MoA', 'Anticoagulants', 'Renal Clearance', 'Aminoglycosides', 'Autonomic Nervous System'].map((top) => (
+                      <button
+                        key={top}
+                        onClick={() => {
+                          setQuizTopic(top);
+                        }}
+                        className="text-[11px] bg-slate-100 hover:bg-teal-50 hover:text-teal-900 border border-slate-200 text-slate-700 px-2.5 py-1 rounded-full transition"
+                      >
+                        {top}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Content Display Column */}
+            <div className="lg:col-span-2 space-y-6">
+              {quizData ? (
+                <>
+                  {/* TAB SELECTION FOR QUIZ / FLASHCARD */}
+                  <div className="bg-white rounded-xl border border-slate-200 p-6 shadow-sm">
+                    
+                    {/* FLASHCARDS PORTION */}
+                    <div className="mb-10">
+                      <div className="flex items-center justify-between mb-4 border-b border-slate-150 pb-3">
+                        <h3 className="font-bold text-slate-900 text-base flex items-center gap-2">
+                          <BookMarked className="w-5 h-5 text-teal-600" />
+                          Flashcard Review ({currentFlashcardIndex + 1} / {quizData.flashcards.length})
+                        </h3>
+                        <span className="text-xs font-semibold bg-teal-550/10 text-teal-900 px-2.5 py-0.5 rounded-md">
+                          {quizData.flashcards[currentFlashcardIndex].category}
+                        </span>
+                      </div>
+
+                      {/* Interactive Flip Card */}
+                      <div 
+                        onClick={() => setIsFlashcardFlipped(!isFlashcardFlipped)}
+                        className={`h-48 rounded-2xl border-2 border-slate-200 p-6 flex flex-col justify-center items-center text-center cursor-pointer transition-all duration-300 relative shadow-2xs select-none ${
+                          isFlashcardFlipped ? 'bg-teal-50/50 border-teal-300' : 'bg-white hover:border-slate-350'
+                        }`}
+                      >
+                        <div className="absolute top-3 right-4 text-[10px] uppercase font-bold text-slate-400 tracking-wider">
+                          Click to flip
+                        </div>
+                        
+                        <div className="space-y-2">
+                          <p className="text-xs font-bold uppercase tracking-widest text-teal-600">
+                            {isFlashcardFlipped ? 'Rational Explanation' : 'Clinical Concept / Term'}
+                          </p>
+                          <p className="text-lg font-bold text-slate-900 max-w-xl">
+                            {isFlashcardFlipped ? quizData.flashcards[currentFlashcardIndex].back : quizData.flashcards[currentFlashcardIndex].front}
+                          </p>
+                        </div>
+                      </div>
+
+                      {/* Flashcard Nav controls */}
+                      <div className="flex items-center justify-between mt-4">
+                        <button
+                          disabled={currentFlashcardIndex === 0}
+                          onClick={() => {
+                            setCurrentFlashcardIndex(prev => prev - 1);
+                            setIsFlashcardFlipped(false);
+                          }}
+                          className="text-xs font-semibold px-4 py-2 bg-slate-100 hover:bg-slate-250 border border-slate-200 text-slate-800 disabled:opacity-40 rounded-lg transition"
+                        >
+                          &larr; Previous Card
+                        </button>
+                        <button
+                          disabled={currentFlashcardIndex === quizData.flashcards.length - 1}
+                          onClick={() => {
+                            setCurrentFlashcardIndex(prev => prev + 1);
+                            setIsFlashcardFlipped(false);
+                          }}
+                          className="text-xs font-semibold px-4 py-2 bg-slate-100 hover:bg-slate-250 border border-slate-200 text-slate-800 disabled:opacity-40 rounded-lg transition"
+                        >
+                          Next Card &rarr;
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* QUIZ PORTION */}
+                    <div className="border-t border-slate-200 pt-8">
+                      <h3 className="font-bold text-slate-900 text-base mb-4 flex items-center gap-2">
+                        <ClipboardList className="w-5 h-5 text-teal-600" />
+                        Multiple-Choice Knowledge Test
+                      </h3>
+
+                      <div className="space-y-6">
+                        {quizData.questions.map((q, qIdx) => (
+                          <div key={qIdx} className="bg-slate-50 rounded-xl p-4 border border-slate-200">
+                            <p className="font-bold text-slate-950 mb-3 text-sm">
+                              {qIdx + 1}. {q.questionText}
+                            </p>
+                            
+                            <div className="space-y-2">
+                              {q.options.map((opt, optIdx) => {
+                                const isSelected = userAnswers[qIdx] === optIdx;
+                                const showCorrect = submittedAnswers && optIdx === q.correctOptionIndex;
+                                const showWrong = submittedAnswers && isSelected && optIdx !== q.correctOptionIndex;
+
+                                return (
+                                  <button
+                                    key={optIdx}
+                                    type="button"
+                                    disabled={submittedAnswers}
+                                    onClick={() => {
+                                      setUserAnswers(prev => ({ ...prev, [qIdx]: optIdx }));
+                                    }}
+                                    className={`w-full text-left p-3 rounded-lg border text-xs font-medium transition cursor-pointer flex items-center justify-between ${
+                                      showCorrect 
+                                        ? 'bg-green-100 border-green-400 text-green-900 font-bold'
+                                        : showWrong
+                                        ? 'bg-red-100 border-red-400 text-red-900'
+                                        : isSelected
+                                        ? 'bg-teal-50 border-teal-500 text-teal-950 font-semibold'
+                                        : 'bg-white border-slate-200 hover:bg-slate-100'
+                                    }`}
+                                  >
+                                    <span>{opt}</span>
+                                    {showCorrect && <CheckCircle className="w-4 h-4 text-green-600 shrink-0 ml-2" />}
+                                  </button>
+                                );
+                              })}
+                            </div>
+
+                            {submittedAnswers && (
+                              <div className="mt-3.5 pt-3 border-t border-slate-200 text-xs text-slate-700 bg-teal-50/20 p-2.5 rounded-lg">
+                                <p className="font-bold text-teal-900 flex items-center gap-1.5 mb-1">
+                                  <HelpCircle className="w-4 h-4" />
+                                  Clinical Rationale:
+                                </p>
+                                <p className="leading-relaxed">{q.explanation}</p>
+                              </div>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+
+                      <div className="mt-6 flex flex-col sm:flex-row gap-3 justify-between items-center pt-4 border-t border-slate-200">
+                        {!submittedAnswers ? (
+                          <button
+                            onClick={() => setSubmittedAnswers(true)}
+                            disabled={Object.keys(userAnswers).length < quizData.questions.length}
+                            className="w-full sm:w-auto bg-teal-600 hover:bg-teal-700 text-white font-semibold text-sm px-6 py-2.5 rounded-xl disabled:bg-slate-200 disabled:text-slate-400 transition"
+                          >
+                            Submit Answers
+                          </button>
+                        ) : (
+                          <div className="flex items-center space-x-4">
+                            <span className="text-sm font-bold text-slate-900">
+                              Score: {
+                                quizData.questions.reduce((acc, q, idx) => acc + (userAnswers[idx] === q.correctOptionIndex ? 1 : 0), 0)
+                              } / {quizData.questions.length}
+                            </span>
+                            <button
+                              onClick={() => {
+                                setUserAnswers({});
+                                setSubmittedAnswers(false);
+                              }}
+                              className="text-xs font-semibold text-teal-600 hover:underline flex items-center space-x-1"
+                            >
+                              <RotateCcw className="w-3.5 h-3.5" />
+                              <span>Retry Test</span>
+                            </button>
+                          </div>
+                        )}
+
+                        <button
+                          onClick={() => copyToClipboard(JSON.stringify(quizData, null, 2))}
+                          className="text-xs text-slate-600 font-semibold hover:underline flex items-center space-x-1"
+                        >
+                          <Copy className="w-3.5 h-3.5" />
+                          <span>Copy Deck Schema</span>
+                        </button>
+                      </div>
+
+                    </div>
+                  </div>
+                </>
+              ) : (
+                <div className="bg-white rounded-xl border border-slate-200 p-8 text-center shadow-xs">
+                  <Layers className="w-12 h-12 text-slate-350 mx-auto mb-3" />
+                  <p className="text-slate-600 font-medium">No quiz loaded</p>
+                  <p className="text-xs text-slate-400 mt-1">
+                    Enter a topic on the left (e.g., "SGLT2 inhibitors" or "Pharmacokinetics") and click generate to begin testing.
+                  </p>
+                </div>
+              )}
+            </div>
+
+          </div>
+        )}
+
+        {/* TAB 4: CLINICAL CASES */}
+        {activeTab === 'cases' && (
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6" id="cases_view_grid">
+            
+            {/* Input Form Column */}
+            <div className="lg:col-span-1 space-y-6">
+              <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-sm">
+                <h3 className="text-base font-bold text-slate-950 mb-4 flex items-center gap-2">
+                  <Stethoscope className="w-5 h-5 text-teal-600" />
+                  Clinical Case Builder
+                </h3>
+                <form onSubmit={handleGenerateCase} className="space-y-4">
+                  <div>
+                    <label className="block text-xs font-bold uppercase text-slate-500 mb-1.5">Disease State / Case Topic</label>
+                    <input
+                      type="text"
+                      value={caseTopic}
+                      onChange={(e) => setCaseTopic(e.target.value)}
+                      placeholder="e.g. Heart Failure exarcerbation, Warfarin bridging..."
+                      className="w-full bg-white border border-slate-300 rounded-xl px-4 py-2.5 text-sm focus:outline-hidden focus:ring-2 focus:ring-teal-500 shadow-2xs font-semibold placeholder-slate-400"
+                      required
+                    />
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={isCaseLoading}
+                    className="w-full bg-teal-600 hover:bg-teal-700 text-white font-semibold text-sm py-2.5 rounded-xl shadow-md shadow-teal-50 transition cursor-pointer flex items-center justify-center space-x-2"
+                  >
+                    {isCaseLoading ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                        <span>Diagnosing scenario...</span>
+                      </>
+                    ) : (
+                      <span>Generate Case Study</span>
+                    )}
+                  </button>
+                </form>
+
+                <div className="border-t border-slate-150 mt-5 pt-4">
+                  <h4 className="text-xs font-bold uppercase text-slate-400 mb-2">High-Yield Clinical Cases:</h4>
+                  <div className="space-y-2">
+                    {[
+                      'Vancomycin induced Acute Kidney Injury',
+                      'Gentamicin once-daily dosing scenario',
+                      'Asthma exarcerbation & Steroid taper',
+                      'Warfarin & Amiodarone Drug Interaction'
+                    ].map((topicText) => (
+                      <button
+                        key={topicText}
+                        onClick={() => {
+                          setCaseTopic(topicText);
+                        }}
+                        className="w-full text-left text-xs text-slate-650 hover:text-teal-900 bg-slate-50 hover:bg-teal-50/20 p-2.5 rounded-lg border border-slate-150 transition flex items-center justify-between"
+                      >
+                        <span className="truncate">{topicText}</span>
+                        <ChevronRight className="w-3.5 h-3.5 text-teal-500" />
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Case Output & Solver Column */}
+            <div className="lg:col-span-2 space-y-6">
+              {caseData ? (
+                <div className="bg-white rounded-xl border border-slate-200 p-6 shadow-sm space-y-6" id="case_study_output">
+                  
+                  {/* Case Banner */}
+                  <div className="border-b border-slate-200 pb-4 flex items-start justify-between">
+                    <div>
+                      <span className="text-[10px] uppercase font-bold tracking-widest text-teal-600">Case Scenario</span>
+                      <h2 className="text-xl font-extrabold text-slate-900 mt-0.5">{caseData.title}</h2>
+                    </div>
+                    <button
+                      onClick={() => copyToClipboard(JSON.stringify(caseData, null, 2))}
+                      className="text-xs bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold px-2.5 py-1.5 rounded-lg border border-slate-250 flex items-center gap-1"
+                    >
+                      <Copy className="w-3 h-3" />
+                      <span>{copiedText ? 'Copied' : 'Copy'}</span>
+                    </button>
+                  </div>
+
+                  {/* Patient Profile */}
+                  <div className="bg-slate-50 border border-slate-200 rounded-xl p-4">
+                    <h3 className="text-xs font-bold uppercase text-slate-500 mb-2 flex items-center gap-1.5">
+                      <ClipboardList className="w-4 h-4 text-slate-400" />
+                      Patient Demographics & History
+                    </h3>
+                    <p className="text-slate-800 text-sm leading-relaxed whitespace-pre-wrap">{caseData.patientProfile}</p>
+                  </div>
+
+                  {/* Lab values */}
+                  {caseData.labValues && caseData.labValues.length > 0 && (
+                    <div>
+                      <h3 className="text-xs font-bold uppercase text-slate-500 mb-2.5 flex items-center gap-1.5">
+                        <Activity className="w-4 h-4 text-slate-400" />
+                        Key Laboratory Metrics
+                      </h3>
+                      <div className="border border-slate-200 rounded-lg overflow-hidden">
+                        <table className="w-full text-left text-xs border-collapse">
+                          <thead>
+                            <tr className="bg-slate-100 font-bold border-b border-slate-200 text-slate-700">
+                              <th className="p-2.5">Lab Parameter</th>
+                              <th className="p-2.5">Result</th>
+                              <th className="p-2.5">Reference Range</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-150 text-slate-800">
+                            {caseData.labValues.map((lab, idx) => (
+                              <tr key={idx} className="hover:bg-slate-50/50">
+                                <td className="p-2.5 font-semibold text-slate-700">{lab.parameter}</td>
+                                <td className="p-2.5 font-mono font-bold text-teal-700">{lab.value}</td>
+                                <td className="p-2.5 text-slate-500">{lab.referenceRange}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Narrative */}
+                  <div className="space-y-2">
+                    <h3 className="text-xs font-bold uppercase text-slate-500 flex items-center gap-1.5">
+                      <FileText className="w-4 h-4 text-slate-400" />
+                      Clinical Presentation & Clinical Notes
+                    </h3>
+                    <p className="text-slate-800 text-sm leading-relaxed whitespace-pre-wrap bg-teal-50/10 p-4 border border-teal-50 rounded-xl">
+                      {caseData.narrative}
+                    </p>
+                  </div>
+
+                  {/* Case Questions */}
+                  <div className="border-t border-slate-200 pt-6 space-y-6">
+                    <h3 className="font-bold text-slate-900 text-base flex items-center gap-2">
+                      <HelpCircle className="w-5 h-5 text-teal-600" />
+                      Pharmacist Clinical Decision Questions
+                    </h3>
+
+                    <div className="space-y-6">
+                      {caseData.questions.map((q, qIdx) => (
+                        <div key={qIdx} className="border border-slate-200 rounded-xl p-4 bg-slate-50">
+                          <p className="font-bold text-slate-950 mb-3 text-sm">
+                            Question {qIdx + 1}: {q.questionText}
+                          </p>
+
+                          <div className="space-y-2">
+                            {q.options.map((opt, optIdx) => {
+                              const isSelected = caseAnswers[qIdx] === optIdx;
+                              const showCorrect = caseSubmitted && optIdx === q.correctOptionIndex;
+                              const showWrong = caseSubmitted && isSelected && optIdx !== q.correctOptionIndex;
+
+                              return (
+                                <button
+                                  key={optIdx}
+                                  type="button"
+                                  disabled={caseSubmitted}
+                                  onClick={() => {
+                                    setCaseAnswers(prev => ({ ...prev, [qIdx]: optIdx }));
+                                  }}
+                                  className={`w-full text-left p-3 rounded-lg border text-xs font-medium transition cursor-pointer flex items-center justify-between ${
+                                    showCorrect
+                                      ? 'bg-green-100 border-green-400 text-green-900 font-bold'
+                                      : showWrong
+                                      ? 'bg-red-100 border-red-400 text-red-900'
+                                      : isSelected
+                                      ? 'bg-teal-50 border-teal-500 text-teal-950 font-semibold'
+                                      : 'bg-white border-slate-200 hover:bg-slate-100'
+                                  }`}
+                                >
+                                  <span>{opt}</span>
+                                  {showCorrect && <CheckCircle className="w-4 h-4 text-green-600 shrink-0 ml-2" />}
+                                </button>
+                              );
+                            })}
+                          </div>
+
+                          {caseSubmitted && (
+                            <div className="mt-3.5 pt-3 border-t border-slate-200 text-xs text-slate-700 bg-teal-50/20 p-2.5 rounded-lg">
+                              <p className="font-bold text-teal-900 flex items-center gap-1.5 mb-1">
+                                <HelpCircle className="w-4 h-4" />
+                                Pharmacotherapeutic Rationale:
+                              </p>
+                              <p className="leading-relaxed">{q.explanation}</p>
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+
+                    <div className="flex flex-col sm:flex-row gap-3 justify-between items-center pt-4 border-t border-slate-200">
+                      {!caseSubmitted ? (
+                        <button
+                          onClick={() => setCaseSubmitted(true)}
+                          disabled={Object.keys(caseAnswers).length < caseData.questions.length}
+                          className="w-full sm:w-auto bg-teal-600 hover:bg-teal-700 text-white font-semibold text-sm px-6 py-2.5 rounded-xl disabled:bg-slate-200 disabled:text-slate-400 transition"
+                        >
+                          Submit Case Decisions
+                        </button>
+                      ) : (
+                        <div className="flex items-center space-x-4">
+                          <span className="text-sm font-bold text-slate-900">
+                            Correct Decisions: {
+                              caseData.questions.reduce((acc, q, idx) => acc + (caseAnswers[idx] === q.correctOptionIndex ? 1 : 0), 0)
+                            } / {caseData.questions.length}
+                          </span>
+                          <button
+                            onClick={() => {
+                              setCaseAnswers({});
+                              setCaseSubmitted(false);
+                            }}
+                            className="text-xs font-semibold text-teal-600 hover:underline flex items-center space-x-1"
+                          >
+                            <RotateCcw className="w-3.5 h-3.5" />
+                            <span>Retry Case</span>
+                          </button>
+                        </div>
+                      )}
+                    </div>
+
+                  </div>
+
+                </div>
+              ) : (
+                <div className="bg-white rounded-xl border border-slate-200 p-8 text-center shadow-xs">
+                  <Stethoscope className="w-12 h-12 text-slate-350 mx-auto mb-3" />
+                  <p className="text-slate-600 font-medium">No Clinical Case study active</p>
+                  <p className="text-xs text-slate-400 mt-1">
+                    Enter any disease state on the left (e.g., "Parkinson's pharmacotherapy") and trigger the simulator.
+                  </p>
+                </div>
+              )}
+            </div>
+
+          </div>
+        )}
+
+        {/* TAB 5: CLINICAL CALCULATORS */}
+        {activeTab === 'calculators' && (
+          <div className="bg-white rounded-xl border border-slate-200 p-6 shadow-sm" id="calculators_workspace">
+            <div className="max-w-2xl mx-auto text-center mb-6">
+              <h2 className="text-2xl font-bold text-slate-900 tracking-tight">Clinical Dosage & Pharmacy Math Worksheets</h2>
+              <p className="text-slate-500 mt-1">
+                Perform common pharmacy calculations with fully explained steps, mathematical formulae, and clinical rationales.
+              </p>
+            </div>
+
+            {/* Sub Nav for Calculators */}
+            <div className="flex justify-center space-x-1 sm:space-x-3 border-b border-slate-200 pb-4 mb-6 overflow-x-auto">
+              <button
+                onClick={() => setCalcType('crcl')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold shrink-0 transition ${
+                  calcType === 'crcl' ? 'bg-teal-100 text-teal-900' : 'text-slate-600 hover:bg-slate-100'
+                }`}
+              >
+                Creatinine Clearance (Cockcroft-Gault)
+              </button>
+              <button
+                onClick={() => setCalcType('pediatric')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold shrink-0 transition ${
+                  calcType === 'pediatric' ? 'bg-teal-100 text-teal-900' : 'text-slate-600 hover:bg-slate-100'
+                }`}
+              >
+                Pediatric mg/kg Suspension Dosing
+              </button>
+              <button
+                onClick={() => setCalcType('flowrate')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold shrink-0 transition ${
+                  calcType === 'flowrate' ? 'bg-teal-100 text-teal-900' : 'text-slate-600 hover:bg-slate-100'
+                }`}
+              >
+                IV Infusion & Flow Rates
+              </button>
+              <button
+                onClick={() => setCalcType('dilution')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold shrink-0 transition ${
+                  calcType === 'dilution' ? 'bg-teal-100 text-teal-900' : 'text-slate-600 hover:bg-slate-100'
+                }`}
+              >
+                Dilution & Alligation Math
+              </button>
+            </div>
+
+            {/* CALCULATOR INTERFACES */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-8 items-start">
+              
+              {/* Left Column: Calculator Inputs */}
+              <div className="bg-slate-50 border border-slate-200 rounded-xl p-5 space-y-4">
+                <h3 className="text-sm font-bold uppercase text-slate-500 tracking-wider">
+                  {calcType === 'crcl' && 'Cockcroft-Gault Parameters'}
+                  {calcType === 'pediatric' && 'Pediatric Patient & Medication Spec'}
+                  {calcType === 'flowrate' && 'IV Infusion Spec'}
+                  {calcType === 'dilution' && 'Alligation Strengths'}
+                </h3>
+
+                {/* 1. Cockcroft-Gault UI */}
+                {calcType === 'crcl' && (
+                  <div className="space-y-4">
+                    <div className="grid grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-xs font-bold text-slate-600 mb-1">Age (years)</label>
+                        <input
+                          type="number"
+                          value={crclAge}
+                          onChange={(e) => setCrclAge(Math.max(1, parseInt(e.target.value) || 0))}
+                          className="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-hidden focus:ring-1 focus:ring-teal-500"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-bold text-slate-600 mb-1">Weight (kg)</label>
+                        <input
+                          type="number"
+                          value={crclWeight}
+                          onChange={(e) => setCrclWeight(Math.max(1, parseFloat(e.target.value) || 0))}
+                          className="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-hidden focus:ring-1 focus:ring-teal-500"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-xs font-bold text-slate-600 mb-1">Serum Creatinine (mg/dL)</label>
+                        <input
+                          type="number"
+                          step="0.01"
+                          value={crclScr}
+                          onChange={(e) => setCrclScr(Math.max(0.1, parseFloat(e.target.value) || 0.1))}
+                          className="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-hidden focus:ring-1 focus:ring-teal-500"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-bold text-slate-600 mb-1">Biological Sex</label>
+                        <div className="grid grid-cols-2 gap-2 mt-0.5">
+                          <button
+                            type="button"
+                            onClick={() => setCrclGender('male')}
+                            className={`px-3 py-1.5 rounded-lg border text-xs font-semibold ${
+                              crclGender === 'male'
+                                ? 'bg-teal-600 border-teal-650 text-white'
+                                : 'bg-white border-slate-200 text-slate-700'
+                            }`}
+                          >
+                            Male
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setCrclGender('female')}
+                            className={`px-3 py-1.5 rounded-lg border text-xs font-semibold ${
+                              crclGender === 'female'
+                                ? 'bg-teal-600 border-teal-650 text-white'
+                                : 'bg-white border-slate-200 text-slate-700'
+                            }`}
+                          >
+                            Female
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* 2. Pediatric UI */}
+                {calcType === 'pediatric' && (
+                  <div className="space-y-4">
+                    <div className="grid grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-xs font-bold text-slate-600 mb-1">Child Weight (kg)</label>
+                        <input
+                          type="number"
+                          value={pedWeight}
+                          onChange={(e) => setPedWeight(Math.max(1, parseFloat(e.target.value) || 1))}
+                          className="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-bold text-slate-600 mb-1">Target Dose (mg/kg/day)</label>
+                        <input
+                          type="number"
+                          value={pedDosePerKg}
+                          onChange={(e) => setPedDosePerKg(Math.max(0.1, parseFloat(e.target.value) || 0.1))}
+                          className="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-xs font-bold text-slate-600 mb-1">Frequency (times/day)</label>
+                        <select
+                          value={pedFrequency}
+                          onChange={(e) => setPedFrequency(parseInt(e.target.value))}
+                          className="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                        >
+                          <option value={1}>1 (Once Daily - QD)</option>
+                          <option value={2}>2 (Twice Daily - BID)</option>
+                          <option value={3}>3 (Three times daily - TID)</option>
+                          <option value={4}>4 (Four times daily - QID)</option>
+                        </select>
+                      </div>
+                      
+                      <div>
+                        <label className="block text-xs font-bold text-slate-600 mb-1">Suspension Concentration</label>
+                        <div className="flex items-center space-x-1.5">
+                          <input
+                            type="number"
+                            value={pedSuspensionConc}
+                            onChange={(e) => setPedSuspensionConc(Math.max(1, parseInt(e.target.value) || 1))}
+                            className="w-16 bg-white border border-slate-300 rounded-lg px-2 py-2 text-sm text-center"
+                          />
+                          <span className="text-xs font-bold text-slate-400">mg /</span>
+                          <input
+                            type="number"
+                            value={pedSuspensionVol}
+                            onChange={(e) => setPedSuspensionVol(Math.max(1, parseInt(e.target.value) || 1))}
+                            className="w-12 bg-white border border-slate-300 rounded-lg px-2 py-2 text-sm text-center"
+                          />
+                          <span className="text-xs font-bold text-slate-400">mL</span>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* 3. IV Flow Rate UI */}
+                {calcType === 'flowrate' && (
+                  <div className="space-y-4">
+                    <div>
+                      <label className="block text-xs font-bold text-slate-600 mb-1">Total Infusion Volume (mL)</label>
+                      <input
+                        type="number"
+                        value={ivVolume}
+                        onChange={(e) => setIvVolume(Math.max(1, parseInt(e.target.value) || 1))}
+                        className="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                      />
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-xs font-bold text-slate-600 mb-1">Infusion Duration (hours)</label>
+                        <input
+                          type="number"
+                          step="0.5"
+                          value={ivDuration}
+                          onChange={(e) => setIvDuration(Math.max(0.1, parseFloat(e.target.value) || 0.1))}
+                          className="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-bold text-slate-600 mb-1">Drip Factor (gtt/mL)</label>
+                        <select
+                          value={ivDripFactor}
+                          onChange={(e) => setIvDripFactor(parseInt(e.target.value))}
+                          className="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                        >
+                          <option value={10}>10 (Standard set)</option>
+                          <option value={15}>15 (Standard set)</option>
+                          <option value={20}>20 (Standard set)</option>
+                          <option value={60}>60 (Microdrip set)</option>
+                        </select>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* 4. Dilution UI */}
+                {calcType === 'dilution' && (
+                  <div className="space-y-4">
+                    <div className="grid grid-cols-3 gap-2">
+                      <div>
+                        <label className="block text-[10px] font-bold text-slate-600 mb-1">High Conc (%)</label>
+                        <input
+                          type="number"
+                          value={dilutionHigh}
+                          onChange={(e) => setDilutionHigh(Math.max(1, parseFloat(e.target.value) || 1))}
+                          className="w-full bg-white border border-slate-300 rounded-lg px-2 py-2 text-sm text-center"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold text-slate-600 mb-1">Low Conc (%)</label>
+                        <input
+                          type="number"
+                          value={dilutionLow}
+                          onChange={(e) => setDilutionLow(Math.max(0, parseFloat(e.target.value) || 0))}
+                          className="w-full bg-white border border-slate-300 rounded-lg px-2 py-2 text-sm text-center"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold text-slate-600 mb-1">Target Conc (%)</label>
+                        <input
+                          type="number"
+                          value={dilutionTarget}
+                          onChange={(e) => setDilutionTarget(Math.max(1, parseFloat(e.target.value) || 1))}
+                          className="w-full bg-white border border-slate-300 rounded-lg px-2 py-2 text-sm text-center"
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-slate-600 mb-1">Desired Total Volume (mL)</label>
+                      <input
+                        type="number"
+                        value={dilutionVolume}
+                        onChange={(e) => setDilutionVolume(Math.max(1, parseInt(e.target.value) || 1))}
+                        className="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {/* AI Math assistance link */}
+                <div className="pt-4 border-t border-slate-200">
+                  <p className="text-xs text-slate-500">Need steps for a more complex pharmacy calculation?</p>
+                  <button
+                    onClick={() => {
+                      setChatMode('calculations');
+                      setActiveTab('chat');
+                    }}
+                    className="mt-2 w-full bg-white hover:bg-slate-100 text-teal-700 border border-slate-200 text-xs font-bold py-2 rounded-lg transition text-center"
+                  >
+                    Open AI Math Helper &rarr;
+                  </button>
+                </div>
+              </div>
+
+              {/* Right Column: Step-by-Step Breakdown */}
+              <div className="bg-white border border-slate-200 rounded-xl p-5 shadow-2xs space-y-5">
+                <div className="border-b border-slate-150 pb-3">
+                  <h3 className="font-bold text-slate-900 text-base">Mathematical Calculations & Steps</h3>
+                  <p className="text-xs text-slate-400">Verifiable medical math formula breakdown</p>
+                </div>
+
+                {/* 1. CrCl Solution */}
+                {calcType === 'crcl' && (() => {
+                  const r = calculateCrCl();
+                  return (
+                    <div className="space-y-4 text-xs sm:text-sm">
+                      <div className="bg-teal-50/50 p-4 rounded-xl border border-teal-100 text-center">
+                        <p className="text-xs font-bold text-teal-700 uppercase tracking-widest">Calculated Creatinine Clearance</p>
+                        <p className="text-3xl font-extrabold text-slate-900 mt-1">{r.value} <span className="text-base font-normal">mL/min</span></p>
+                      </div>
+
+                      <div className="space-y-2">
+                        <p className="font-bold text-slate-800">Formula Used:</p>
+                        <div className="bg-slate-50 p-3 rounded-lg font-mono text-center text-xs text-slate-700 leading-relaxed border border-slate-150">
+                          CrCl = [ (140 - Age) * Weight (kg) ] / [ 72 * SCr (mg/dL) ] * [ 0.85 if Female ]
+                        </div>
+                      </div>
+
+                      <div className="space-y-2">
+                        <p className="font-bold text-slate-800">Mathematical Steps:</p>
+                        <ul className="list-decimal list-inside space-y-1.5 text-slate-650 pl-1">
+                          <li>Numerator: (140 - {crclAge}) &times; {crclWeight} = <span className="font-semibold text-slate-800">{r.numerator}</span></li>
+                          <li>Denominator: 72 &times; {crclScr} = <span className="font-semibold text-slate-800">{r.denominator}</span></li>
+                          <li>Base Result: {r.numerator} / {r.denominator} = <span className="font-semibold text-slate-800">{(parseFloat(r.numerator)/parseFloat(r.denominator)).toFixed(3)}</span></li>
+                          {crclGender === 'female' && (
+                            <li>Female Adjustment: {(parseFloat(r.numerator)/parseFloat(r.denominator)).toFixed(3)} &times; 0.85 = <span className="font-semibold text-slate-800">{r.value}</span></li>
+                          )}
+                        </ul>
+                      </div>
+
+                      <div className={`p-3.5 rounded-lg border text-xs leading-relaxed ${r.alertClass}`}>
+                        <p className="font-bold flex items-center gap-1.5">
+                          <AlertTriangle className="w-4 h-4" />
+                          Clinical Assessment:
+                        </p>
+                        <p className="mt-1 font-medium">{r.interpretation}</p>
+                      </div>
+                    </div>
+                  );
+                })()}
+
+                {/* 2. Pediatric Solution */}
+                {calcType === 'pediatric' && (() => {
+                  const r = calculatePediatric();
+                  return (
+                    <div className="space-y-4 text-xs sm:text-sm">
+                      <div className="bg-teal-50/50 p-4 rounded-xl border border-teal-100 grid grid-cols-2 gap-4 text-center">
+                        <div>
+                          <p className="text-[10px] font-bold text-teal-700 uppercase">Single Dose Vol</p>
+                          <p className="text-xl font-extrabold text-slate-900 mt-1">{r.singleDoseVol} <span className="text-xs font-normal">mL</span></p>
+                        </div>
+                        <div>
+                          <p className="text-[10px] font-bold text-teal-700 uppercase">Per Dose Milligrams</p>
+                          <p className="text-xl font-extrabold text-slate-900 mt-1">{r.singleDoseMg} <span className="text-xs font-normal">mg</span></p>
+                        </div>
+                      </div>
+
+                      <div className="space-y-2">
+                        <p className="font-bold text-slate-800">Steps & Breakdown:</p>
+                        <ul className="list-decimal list-inside space-y-2 text-slate-650 pl-1">
+                          <li>
+                            Calculate Total Daily Dose:<br/>
+                            <span className="font-mono text-xs bg-slate-50 px-2 py-0.5 rounded border border-slate-150 inline-block mt-1">
+                              {pedWeight} kg &times; {pedDosePerKg} mg/kg/day = {r.totalDailyMg} mg/day
+                            </span>
+                          </li>
+                          <li>
+                            Split into single dose (Frequency = {pedFrequency} times daily):<br/>
+                            <span className="font-mono text-xs bg-slate-50 px-2 py-0.5 rounded border border-slate-150 inline-block mt-1">
+                              {r.totalDailyMg} mg / {pedFrequency} doses = {r.singleDoseMg} mg per dose
+                            </span>
+                          </li>
+                          <li>
+                            Convert milligrams to milliliters of {pedSuspensionConc}mg/{pedSuspensionVol}mL suspension:<br/>
+                            <span className="font-mono text-xs bg-slate-50 px-2 py-0.5 rounded border border-slate-150 inline-block mt-1">
+                              ({r.singleDoseMg} mg &times; {pedSuspensionVol} mL) / {pedSuspensionConc} mg = {r.singleDoseVol} mL
+                            </span>
+                          </li>
+                        </ul>
+                      </div>
+
+                      <div className="bg-yellow-50 border border-yellow-200 text-yellow-905 p-3.5 rounded-lg text-xs">
+                        <p className="font-bold">Counseling Point:</p>
+                        <p className="mt-0.5">Instruct parent to use a calibrated oral syringe rather than standard household spoons for accurate delivery of {r.singleDoseVol} mL.</p>
+                      </div>
+                    </div>
+                  );
+                })()}
+
+                {/* 3. IV Flow Rate Solution */}
+                {calcType === 'flowrate' && (() => {
+                  const r = calculateIVFlowRate();
+                  return (
+                    <div className="space-y-4 text-xs sm:text-sm">
+                      <div className="bg-teal-50/50 p-4 rounded-xl border border-teal-100 grid grid-cols-2 gap-4 text-center">
+                        <div>
+                          <p className="text-[10px] font-bold text-teal-700 uppercase">Infusion Rate</p>
+                          <p className="text-xl font-extrabold text-slate-900 mt-1">{r.mlPerHour} <span className="text-xs font-normal">mL/hr</span></p>
+                        </div>
+                        <div>
+                          <p className="text-[10px] font-bold text-teal-700 uppercase">Drip Rate</p>
+                          <p className="text-xl font-extrabold text-slate-900 mt-1">{r.gttPerMin} <span className="text-xs font-normal">gtt/min</span></p>
+                        </div>
+                      </div>
+
+                      <div className="space-y-3">
+                        <p className="font-bold text-slate-800">Step 1: Calculate mL/Hour:</p>
+                        <div className="bg-slate-50 p-2.5 rounded-lg font-mono text-xs text-slate-700 border border-slate-150">
+                          Rate = Total Volume / Total Time<br/>
+                          Rate = {ivVolume} mL / {ivDuration} hr = {r.mlPerHour} mL/hr
+                        </div>
+
+                        <p className="font-bold text-slate-800">Step 2: Calculate Drops/Minute:</p>
+                        <div className="bg-slate-50 p-2.5 rounded-lg font-mono text-xs text-slate-700 border border-slate-150 leading-relaxed">
+                          Drip Rate = (Total Volume * Drip Factor) / (Duration in Minutes)<br/>
+                          Drip Rate = ({ivVolume} mL &times; {ivDripFactor} gtt/mL) / ({ivDuration} hr &times; 60 min/hr)<br/>
+                          Drip Rate = {ivVolume * ivDripFactor} gtt / {ivDuration * 60} min = {r.gttPerMin} gtt/min
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })()}
+
+                {/* 4. Dilution Solution */}
+                {calcType === 'dilution' && (() => {
+                  const r = calculateDilution();
+                  return (
+                    <div className="space-y-4 text-xs sm:text-sm">
+                      {r.isValid ? (
+                        <>
+                          <div className="bg-teal-50/50 p-4 rounded-xl border border-teal-100 grid grid-cols-2 gap-4 text-center">
+                            <div>
+                              <p className="text-[10px] font-bold text-teal-700 uppercase">High Strength ({dilutionHigh}%) Vol</p>
+                              <p className="text-xl font-extrabold text-slate-900 mt-1">{r.volHigh} <span className="text-xs font-normal">mL</span></p>
+                            </div>
+                            <div>
+                              <p className="text-[10px] font-bold text-teal-700 uppercase">Low Strength ({dilutionLow}%) Vol</p>
+                              <p className="text-xl font-extrabold text-slate-900 mt-1">{r.volLow} <span className="text-xs font-normal">mL</span></p>
+                            </div>
+                          </div>
+
+                          <div className="space-y-2">
+                            <p className="font-bold text-slate-800">Alligation Grid Parts:</p>
+                            <div className="border border-slate-200 rounded-lg overflow-hidden text-xs">
+                              <table className="w-full text-left">
+                                <thead className="bg-slate-50">
+                                  <tr className="border-b border-slate-200 font-bold text-slate-700">
+                                    <th className="p-2">Strength</th>
+                                    <th className="p-2 text-center">Calculation</th>
+                                    <th className="p-2 text-right">Parts</th>
+                                  </tr>
+                                </thead>
+                                <tbody className="divide-y divide-slate-150">
+                                  <tr>
+                                    <td className="p-2 font-medium text-slate-650">High ({dilutionHigh}%)</td>
+                                    <td className="p-2 text-center">| {dilutionTarget} - {dilutionLow} |</td>
+                                    <td className="p-2 text-right font-bold text-teal-700">{r.partsHigh} parts</td>
+                                  </tr>
+                                  <tr>
+                                    <td className="p-2 font-medium text-slate-650">Low ({dilutionLow}%)</td>
+                                    <td className="p-2 text-center">| {dilutionHigh} - {dilutionTarget} |</td>
+                                    <td className="p-2 text-right font-bold text-teal-700">{r.partsLow} parts</td>
+                                  </tr>
+                                  <tr className="bg-slate-50 font-bold">
+                                    <td className="p-2">Total Parts</td>
+                                    <td className="p-2 text-center">-</td>
+                                    <td className="p-2 text-right text-slate-900">{r.totalParts} parts</td>
+                                  </tr>
+                                </tbody>
+                              </table>
+                            </div>
+                          </div>
+
+                          <div className="space-y-2">
+                            <p className="font-bold text-slate-800">Volumes Required:</p>
+                            <ul className="list-disc list-inside text-xs space-y-1 text-slate-650">
+                              <li>High: ({r.partsHigh} / {r.totalParts}) &times; {dilutionVolume} mL = <span className="font-bold text-slate-850">{r.volHigh} mL</span></li>
+                              <li>Low/Diluent: ({r.partsLow} / {r.totalParts}) &times; {dilutionVolume} mL = <span className="font-bold text-slate-850">{r.volLow} mL</span></li>
+                            </ul>
+                          </div>
+                        </>
+                      ) : (
+                        <div className="bg-red-50 border border-red-200 text-red-800 p-4 rounded-xl text-xs text-center flex flex-col items-center">
+                          <AlertTriangle className="w-8 h-8 text-red-600 mb-2" />
+                          <p className="font-bold">Invalid Strengths Entered</p>
+                          <p className="mt-1">The target concentration ({dilutionTarget}%) must lie STRICTLY between the high concentration ({dilutionHigh}%) and low concentration ({dilutionLow}%).</p>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
+
+              </div>
+
+            </div>
+          </div>
+        )}
+
+        {/* TAB 6: POMODORO STUDY TIMER & PROMPTS */}
+        {activeTab === 'timer' && (
+          <div className="flex-1 grid grid-cols-1 lg:grid-cols-3 gap-6 animate-fade-in" id="timer_view_grid">
+            
+            {/* Left Column: Core Timer Engine */}
+            <div className="lg:col-span-2 space-y-6" id="timer_core_panel">
+              <div className="bg-white rounded-2xl border border-slate-200 p-6 sm:p-8 shadow-xs flex flex-col items-center text-center relative overflow-hidden" id="timer_card">
+                
+                {/* Decorative therapeutic gradient behind the timer */}
+                <div className={`absolute -top-24 -left-24 w-48 h-48 rounded-full blur-3xl opacity-20 transition-all duration-700 ${
+                  timerMode === 'study' ? 'bg-teal-500' : 'bg-amber-500'
+                }`} />
+                <div className={`absolute -bottom-24 -right-24 w-48 h-48 rounded-full blur-3xl opacity-20 transition-all duration-700 ${
+                  timerMode === 'study' ? 'bg-teal-500' : 'bg-amber-500'
+                }`} />
+
+                {/* Session Mode Badges */}
+                <div className="flex space-x-1.5 bg-slate-100 p-1 rounded-xl mb-6 z-10" id="timer_mode_selector">
+                  <button
+                    onClick={() => {
+                      setIsTimerRunning(false);
+                      setTimerMode('study');
+                      setTimerSecondsLeft(studyDuration * 60);
+                      setActiveTipIndex(Math.floor(Math.random() * studyTips.length));
+                    }}
+                    className={`flex items-center space-x-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition ${
+                      timerMode === 'study'
+                        ? 'bg-teal-600 text-white shadow-xs'
+                        : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                    }`}
+                  >
+                    <Brain className="w-3.5 h-3.5" />
+                    <span>Study Session</span>
+                  </button>
+                  <button
+                    onClick={() => {
+                      setIsTimerRunning(false);
+                      setTimerMode('short_break');
+                      setTimerSecondsLeft(shortBreakDuration * 60);
+                      setActiveTipIndex(Math.floor(Math.random() * breakTips.length));
+                    }}
+                    className={`flex items-center space-x-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition ${
+                      timerMode === 'short_break'
+                        ? 'bg-amber-600 text-white shadow-xs'
+                        : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                    }`}
+                  >
+                    <Coffee className="w-3.5 h-3.5" />
+                    <span>Short Break</span>
+                  </button>
+                  <button
+                    onClick={() => {
+                      setIsTimerRunning(false);
+                      setTimerMode('long_break');
+                      setTimerSecondsLeft(longBreakDuration * 60);
+                      setActiveTipIndex(Math.floor(Math.random() * breakTips.length));
+                    }}
+                    className={`flex items-center space-x-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition ${
+                      timerMode === 'long_break'
+                        ? 'bg-indigo-600 text-white shadow-xs'
+                        : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                    }`}
+                  >
+                    <Coffee className="w-3.5 h-3.5" />
+                    <span>Long Break</span>
+                  </button>
+                </div>
+
+                {/* Circular Style Progress Visualizer */}
+                <div className="relative w-64 h-64 flex items-center justify-center mb-6 z-10" id="timer_display_circle">
+                  {/* SVG background circle and progress track */}
+                  <svg className="absolute w-full h-full -rotate-90">
+                    <circle
+                      cx="128"
+                      cy="128"
+                      r="112"
+                      className="stroke-slate-100 fill-none"
+                      strokeWidth="8"
+                    />
+                    <circle
+                      cx="128"
+                      cy="128"
+                      r="112"
+                      className={`fill-none transition-all duration-300 ${
+                        timerMode === 'study' ? 'stroke-teal-600' : timerMode === 'short_break' ? 'stroke-amber-500' : 'stroke-indigo-500'
+                      }`}
+                      strokeWidth="8"
+                      strokeDasharray={2 * Math.PI * 112}
+                      strokeDashoffset={
+                        2 * Math.PI * 112 * (1 - timerSecondsLeft / (
+                          timerMode === 'study' ? studyDuration * 60 : timerMode === 'short_break' ? shortBreakDuration * 60 : longBreakDuration * 60
+                        ))
+                      }
+                      strokeLinecap="round"
+                    />
+                  </svg>
+
+                  {/* Inner Timer Content */}
+                  <div className="flex flex-col items-center justify-center">
+                    <span className="text-5xl font-extrabold text-slate-900 tracking-tight font-mono select-none">
+                      {formatTime(timerSecondsLeft)}
+                    </span>
+                    <span className={`text-[10px] font-bold uppercase tracking-wider mt-2 px-2 py-0.5 rounded-full ${
+                      timerMode === 'study' ? 'bg-teal-50 text-teal-700 border border-teal-100' : 'bg-amber-50 text-amber-700 border border-amber-100'
+                    }`}>
+                      {isTimerRunning ? 'Running' : 'Paused'}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Primary Interaction Buttons */}
+                <div className="flex items-center space-x-4 mb-6 z-10" id="timer_control_buttons">
+                  <button
+                    onClick={() => {
+                      setIsTimerRunning(!isTimerRunning);
+                      if (!isTimerRunning) {
+                        try {
+                          const AudioContext = window.AudioContext || (window as any).webkitAudioContext;
+                          if (AudioContext) {
+                            const ctx = new AudioContext();
+                            const osc = ctx.createOscillator();
+                            const gain = ctx.createGain();
+                            osc.type = 'sine';
+                            osc.frequency.setValueAtTime(440, ctx.currentTime);
+                            gain.gain.setValueAtTime(0.05, ctx.currentTime);
+                            gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.05);
+                            osc.connect(gain);
+                            gain.connect(ctx.destination);
+                            osc.start();
+                            osc.stop(ctx.currentTime + 0.05);
+                          }
+                        } catch (e) {}
+                      }
+                    }}
+                    className={`p-4 rounded-full text-white shadow-md hover:scale-105 active:scale-95 transition-all cursor-pointer ${
+                      isTimerRunning 
+                        ? 'bg-slate-700 hover:bg-slate-800' 
+                        : timerMode === 'study' 
+                          ? 'bg-teal-600 hover:bg-teal-700 shadow-teal-100' 
+                          : 'bg-amber-500 hover:bg-amber-600 shadow-amber-100'
+                    }`}
+                    title={isTimerRunning ? 'Pause Session' : 'Start Session'}
+                  >
+                    {isTimerRunning ? <Pause className="w-6 h-6" /> : <Play className="w-6 h-6 ml-0.5" />}
+                  </button>
+
+                  <button
+                    onClick={() => {
+                      setIsTimerRunning(false);
+                      if (timerMode === 'study') {
+                        setTimerSecondsLeft(studyDuration * 60);
+                      } else if (timerMode === 'short_break') {
+                        setTimerSecondsLeft(shortBreakDuration * 60);
+                      } else {
+                        setTimerSecondsLeft(longBreakDuration * 60);
+                      }
+                    }}
+                    className="p-3 bg-slate-100 hover:bg-slate-200 rounded-full text-slate-650 transition cursor-pointer"
+                    title="Reset Timer"
+                  >
+                    <RotateCcw className="w-5 h-5" />
+                  </button>
+                </div>
+
+                {/* Active Focus Topic */}
+                <div className="w-full max-w-sm z-10" id="timer_focus_topic_input">
+                  <label className="block text-xs font-bold text-slate-500 text-left mb-1.5 uppercase tracking-wider">
+                    Current Study Topic:
+                  </label>
+                  <input
+                    type="text"
+                    value={pomodoroFocusTopic}
+                    onChange={(e) => setPomodoroFocusTopic(e.target.value)}
+                    placeholder="e.g., Pharmacokinetics of Digoxin..."
+                    className="w-full bg-slate-50 border border-slate-250 hover:border-slate-350 focus:border-teal-500 rounded-xl px-3.5 py-2 text-xs sm:text-sm focus:outline-hidden transition"
+                  />
+                </div>
+
+              </div>
+
+              {/* Timer Settings Card */}
+              <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs" id="timer_settings_card">
+                <h3 className="font-bold text-slate-900 text-sm mb-4 uppercase tracking-wider">
+                  Timer Configuration
+                </h3>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-500 mb-1.5">
+                      Study (Minutes)
+                    </label>
+                    <select
+                      value={studyDuration}
+                      disabled={isTimerRunning}
+                      onChange={(e) => {
+                        const val = parseInt(e.target.value);
+                        setStudyDuration(val);
+                      }}
+                      className="w-full bg-slate-50 border border-slate-200 rounded-lg p-2 text-xs font-semibold focus:outline-hidden disabled:opacity-50"
+                    >
+                      <option value={15}>15 Minutes</option>
+                      <option value={25}>25 Minutes (Default)</option>
+                      <option value={45}>45 Minutes</option>
+                      <option value={50}>50 Minutes</option>
+                      <option value={60}>60 Minutes</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-500 mb-1.5">
+                      Short Break (Minutes)
+                    </label>
+                    <select
+                      value={shortBreakDuration}
+                      disabled={isTimerRunning}
+                      onChange={(e) => {
+                        const val = parseInt(e.target.value);
+                        setShortBreakDuration(val);
+                      }}
+                      className="w-full bg-slate-50 border border-slate-200 rounded-lg p-2 text-xs font-semibold focus:outline-hidden disabled:opacity-50"
+                    >
+                      <option value={3}>3 Minutes</option>
+                      <option value={5}>5 Minutes (Default)</option>
+                      <option value={10}>10 Minutes</option>
+                      <option value={15}>15 Minutes</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-500 mb-1.5">
+                      Long Break (Minutes)
+                    </label>
+                    <select
+                      value={longBreakDuration}
+                      disabled={isTimerRunning}
+                      onChange={(e) => {
+                        const val = parseInt(e.target.value);
+                        setLongBreakDuration(val);
+                      }}
+                      className="w-full bg-slate-50 border border-slate-200 rounded-lg p-2 text-xs font-semibold focus:outline-hidden disabled:opacity-50"
+                    >
+                      <option value={10}>10 Minutes</option>
+                      <option value={15}>15 Minutes (Default)</option>
+                      <option value={20}>20 Minutes</option>
+                      <option value={30}>30 Minutes</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div className="mt-4 flex items-center justify-between border-t border-slate-100 pt-3 text-xs">
+                  <div className="flex items-center space-x-2">
+                    <input
+                      type="checkbox"
+                      id="auto_advance_checkbox"
+                      checked={pomodoroAutoStart}
+                      onChange={(e) => setPomodoroAutoStart(e.target.checked)}
+                      className="rounded border-slate-300 text-teal-600 focus:ring-teal-500 h-4 w-4"
+                    />
+                    <label htmlFor="auto_advance_checkbox" className="font-medium text-slate-650 cursor-pointer select-none">
+                      Auto-start next session / break cycle
+                    </label>
+                  </div>
+                  <span className="text-slate-400 italic">Beeps on completion</span>
+                </div>
+              </div>
+            </div>
+
+            {/* Right Column: Study Prompts & Completed Sessions */}
+            <div className="space-y-6" id="timer_revision_side_panel">
+              
+              {/* Active Revision / Break Prompt Widget */}
+              <div className={`p-6 rounded-2xl border transition-all duration-500 ${
+                timerMode === 'study' 
+                  ? 'bg-teal-50/70 border-teal-150 text-teal-950' 
+                  : 'bg-amber-50/70 border-amber-150 text-amber-950'
+              }`} id="dynamic_study_tip_widget">
+                <div className="flex items-center justify-between mb-3">
+                  <h4 className="font-bold text-xs uppercase tracking-wider flex items-center gap-1.5">
+                    {timerMode === 'study' ? (
+                      <>
+                        <Brain className="w-4 h-4 text-teal-600 animate-pulse" />
+                        Tutor Revision Hint
+                      </>
+                    ) : (
+                      <>
+                        <Coffee className="w-4 h-4 text-amber-600 animate-bounce" />
+                        Healthy Break Prompt
+                      </>
+                    )}
+                  </h4>
+                  <button
+                    onClick={() => {
+                      const tipsList = timerMode === 'study' ? studyTips : breakTips;
+                      setActiveTipIndex((prev) => (prev + 1) % tipsList.length);
+                    }}
+                    className={`text-[10px] font-bold px-2 py-0.5 rounded-md hover:bg-white/60 transition cursor-pointer ${
+                      timerMode === 'study' ? 'text-teal-700 bg-teal-100/50' : 'text-amber-700 bg-amber-100/50'
+                    }`}
+                  >
+                    Next Prompt &rarr;
+                  </button>
+                </div>
+
+                <p className="text-xs sm:text-sm font-medium leading-relaxed">
+                  {timerMode === 'study' ? studyTips[activeTipIndex] : breakTips[activeTipIndex]}
+                </p>
+
+                <div className={`mt-4 pt-3 border-t text-[11px] leading-relaxed flex gap-2 ${
+                  timerMode === 'study' ? 'border-teal-100/60 text-teal-800' : 'border-amber-100/60 text-amber-800'
+                }`}>
+                  <Sparkles className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>
+                    {timerMode === 'study' 
+                      ? 'Pharmora tracks your sessions automatically! Focus 100% on active recall and pharmacodynamics.'
+                      : 'Step away from all displays. Let your prefrontal cortex clear out neural fatigue before the next block.'}
+                  </span>
+                </div>
+              </div>
+
+              {/* Revision Progress Logger */}
+              <div className="bg-white rounded-2xl border border-slate-200 p-6 flex flex-col h-[320px]" id="pomodoro_logger_widget">
+                <div className="flex items-center justify-between mb-4">
+                  <h4 className="font-bold text-slate-900 text-xs uppercase tracking-wider flex items-center gap-1.5">
+                    <Award className="w-4 h-4 text-slate-600" />
+                    Revision Log ({completedPomodoros.filter(p => p.type === 'study').length} cycles)
+                  </h4>
+                  {completedPomodoros.length > 0 && (
+                    <button
+                      onClick={() => setCompletedPomodoros([])}
+                      className="text-[10px] text-red-500 hover:text-red-700 font-bold hover:underline"
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
+
+                <div className="flex-1 overflow-y-auto space-y-3 pr-1 scrollbar-thin">
+                  {completedPomodoros.length === 0 ? (
+                    <div className="h-full flex flex-col items-center justify-center text-center text-slate-400 p-4">
+                      <Clock className="w-8 h-8 stroke-1 text-slate-300 mb-2" />
+                      <p className="text-xs font-medium">No completed cycles recorded yet.</p>
+                      <p className="text-[10px] mt-1 text-slate-400">Complete your first 25-minute study block to see it here!</p>
+                    </div>
+                  ) : (
+                    completedPomodoros.map((log) => (
+                      <div
+                        key={log.id}
+                        className="p-3 bg-slate-50 border border-slate-150 rounded-xl flex items-start justify-between text-xs"
+                      >
+                        <div className="space-y-1">
+                          <p className="font-bold text-slate-800">{log.topic}</p>
+                          <div className="flex items-center space-x-1.5 text-[10px] text-slate-400">
+                            <span>{log.timestamp}</span>
+                            <span>&bull;</span>
+                            <span className={log.type === 'study' ? 'text-teal-600 font-medium' : 'text-amber-600 font-medium'}>
+                              {log.type === 'study' ? 'Study' : 'Break'} ({log.duration} min)
+                            </span>
+                          </div>
+                        </div>
+                        <span className="text-[10px] font-bold text-teal-700 bg-teal-50 px-2 py-0.5 rounded-md border border-teal-100 shrink-0">
+                          +{log.duration}m
+                        </span>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+
+            </div>
+          </div>
+        )}
+
+      </main>
+
+      {/* FOOTER COGNIZANCE */}
+      <footer className="bg-white border-t border-slate-200 py-6 text-xs text-slate-400 mt-auto" id="app_footer_note">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 text-center space-y-2">
+          <p className="font-bold text-teal-700 tracking-wide text-xs uppercase" id="footer_pharmora_brand">Pharmora &bull; Built in Collaboration with AI Studio</p>
+          <p className="max-w-xl mx-auto leading-relaxed">
+            Designed purely for educational instruction of pharmaceutical sciences. Never substitute custom educational outputs for licensed practitioner consultations or verified medical guideline records.
+          </p>
+        </div>
+      </footer>
+
+      {/* MODAL: LECTURE NOTES INGESTION */}
+      {showNotesModal && (
+        <div className="fixed inset-0 z-50 overflow-y-auto flex items-center justify-center bg-slate-900/60 p-4" id="notes_modal_backdrop">
+          <div className="bg-white rounded-2xl max-w-2xl w-full border border-slate-250 shadow-2xl flex flex-col overflow-hidden" id="notes_modal_card">
+            
+            <div className="px-5 py-4 border-b border-slate-200 bg-slate-50 flex items-center justify-between">
+              <h3 className="font-bold text-slate-900 text-base flex items-center gap-2">
+                <FileText className="w-5 h-5 text-teal-600" />
+                Lecture Notes Ingestion Engine
+              </h3>
+              <button
+                onClick={() => setShowNotesModal(false)}
+                className="text-slate-400 hover:text-slate-600 text-lg font-bold"
+              >
+                &times;
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4">
+              <p className="text-xs text-slate-500 leading-relaxed">
+                Paste the contents of your pharmacology, therapeutics, or clinical lecture notes below. Pharmora will structure revision study sheets, highlight high-yield facts, and automatically draft MCQ practice questions.
+              </p>
+
+              <div>
+                <textarea
+                  rows={8}
+                  value={lectureNotesInput}
+                  onChange={(e) => setLectureNotesInput(e.target.value)}
+                  placeholder="Paste lecture text here (e.g., 'Amiodarone is a class III antiarrhythmic drug that blocks potassium rectifier channels...')"
+                  className="w-full bg-white border border-slate-300 rounded-xl p-3 text-xs sm:text-sm focus:outline-hidden focus:ring-2 focus:ring-teal-500 shadow-2xs placeholder-slate-400 font-sans"
+                />
+              </div>
+            </div>
+
+            <div className="px-5 py-3 border-t border-slate-150 bg-slate-50 flex justify-end space-x-2">
+              <button
+                onClick={() => setShowNotesModal(false)}
+                className="px-4 py-2 bg-white text-slate-700 border border-slate-250 text-xs font-semibold rounded-lg hover:bg-slate-50"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={handleNotesSubmit}
+                disabled={!lectureNotesInput.trim()}
+                className="px-4 py-2 bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold rounded-lg shadow-sm disabled:bg-slate-200 disabled:text-slate-400"
+              >
+                Summarize & Formulate Questions
+              </button>
+            </div>
+
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: ADD CUSTOM DOCUMENT */}
+      {showAddDocModal && (
+        <div className="fixed inset-0 z-50 overflow-y-auto flex items-center justify-center bg-slate-900/60 p-4" id="add_doc_modal_backdrop">
+          <div className="bg-white rounded-2xl max-w-2xl w-full border border-slate-250 shadow-2xl flex flex-col overflow-hidden animate-in fade-in duration-205" id="add_doc_modal_card">
+            
+            <div className="px-5 py-4 border-b border-slate-200 bg-slate-50 flex items-center justify-between">
+              <h3 className="font-bold text-slate-900 text-base flex items-center gap-2">
+                <FileText className="w-5 h-5 text-teal-600" />
+                Ingest New Study Document
+              </h3>
+              <button
+                type="button"
+                onClick={() => setShowAddDocModal(false)}
+                className="text-slate-400 hover:text-slate-600 text-lg font-bold cursor-pointer"
+              >
+                &times;
+              </button>
+            </div>
+
+            <form onSubmit={handleAddDocSubmit} className="flex flex-col">
+              <div className="p-5 space-y-4 max-h-[70vh] overflow-y-auto">
+                <p className="text-xs text-slate-500 leading-relaxed">
+                  Add custom pharmacy lecture materials, medical guidelines, or study briefs to your revision list. You can drag and drop a file or fill out the fields manually.
+                </p>
+
+                {/* Drag & Drop File Upload Region */}
+                <div className="space-y-2">
+                  <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider">
+                    Upload Document / Lecture Notes File
+                  </label>
+                  <div
+                    onDragOver={isParsingDoc ? undefined : handleDocDragOver}
+                    onDragLeave={isParsingDoc ? undefined : handleDocDragLeave}
+                    onDrop={isParsingDoc ? undefined : handleDocDrop}
+                    className={`border-2 border-dashed rounded-xl p-6 text-center cursor-pointer transition-all duration-200 relative overflow-hidden ${
+                      isParsingDoc
+                        ? 'border-teal-350 bg-teal-50/20 text-slate-400 cursor-not-allowed'
+                        : isDragging 
+                          ? 'border-teal-500 bg-teal-50/45 text-teal-850' 
+                          : 'border-slate-250 hover:border-slate-355 bg-slate-50/50 text-slate-500 hover:bg-slate-50/80'
+                    }`}
+                    onClick={() => !isParsingDoc && document.getElementById('doc_file_input')?.click()}
+                  >
+                    <input
+                      type="file"
+                      id="doc_file_input"
+                      accept="*"
+                      className="hidden"
+                      disabled={isParsingDoc}
+                      onChange={handleDocFileChange}
+                    />
+                    
+                    {isParsingDoc ? (
+                      <div className="flex flex-col items-center justify-center space-y-3 py-4">
+                        <div className="w-10 h-10 border-4 border-teal-500/30 border-t-teal-600 rounded-full animate-spin"></div>
+                        <p className="text-xs font-bold text-teal-800 animate-pulse">
+                          Extracting text from your document...
+                        </p>
+                        <p className="text-[10px] text-slate-400">
+                          Using Pharmora Intelligent Parser to decode the file structure.
+                        </p>
+                      </div>
+                    ) : (
+                      <div className="flex flex-col items-center justify-center space-y-2">
+                        <Download className="w-8 h-8 text-teal-600/80 mb-1" />
+                        <p className="text-xs font-bold text-slate-700">
+                          Drag & drop any document or file here, or click to browse
+                        </p>
+                        <p className="text-[10px] text-slate-400 max-w-lg mx-auto">
+                          Supports <strong className="text-slate-600">PDF, PPTX, DOCX, XLSX, Images, raw code, XML/JSON, or any binary assets</strong>. The platform will automatically convert it to a highly readable study format.
+                        </p>
+                      </div>
+                    )}
+                  </div>
+                  
+                  {parsingError && (
+                    <div className="p-3 bg-red-50 border border-red-200 rounded-xl text-red-800 text-xs flex items-start gap-2 animate-in slide-in-from-top-1 duration-200">
+                      <span className="font-bold text-sm leading-none">⚠️</span>
+                      <div className="flex-1">
+                        <span className="font-semibold block">Failed to ingest file:</span>
+                        <p className="text-[11px] mt-0.5 text-red-750 font-sans">{parsingError}</p>
+                      </div>
+                      <button 
+                        type="button" 
+                        onClick={() => setParsingError(null)}
+                        className="text-red-400 hover:text-red-600 font-bold cursor-pointer"
+                      >
+                        &times;
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-xs font-bold text-slate-500 mb-1.5 uppercase tracking-wider">
+                      Topic / Title *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={newDocTopic}
+                      onChange={(e) => setNewDocTopic(e.target.value)}
+                      placeholder="e.g. Respiratory: Asthma Guidelines"
+                      className="w-full bg-white border border-slate-250 rounded-xl px-3 py-2 text-xs focus:outline-hidden focus:ring-2 focus:ring-teal-500 placeholder-slate-400 font-semibold"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-500 mb-1.5 uppercase tracking-wider">
+                      Course Code *
+                    </label>
+                    <select
+                      value={newDocCourseCode}
+                      onChange={(e) => {
+                        setNewDocCourseCode(e.target.value);
+                        if (e.target.value === 'CLIN401') setNewDocCourseTitle('Clinical Therapeutics');
+                        else if (e.target.value === 'PKN302') setNewDocCourseTitle('Pharmacokinetics & Biopharmaceutics');
+                        else if (e.target.value === 'PATH450') setNewDocCourseTitle('Pathophysiology');
+                        else if (e.target.value === 'ADV501') setNewDocCourseTitle('Advanced Pharmacology');
+                      }}
+                      className="w-full bg-white border border-slate-250 rounded-xl px-3 py-2 text-xs focus:outline-hidden focus:ring-2 focus:ring-teal-500 font-semibold text-slate-700"
+                    >
+                      <option value="CLIN401">CLIN401 (Therapeutics)</option>
+                      <option value="PKN302">PKN302 (Pharmacokinetics)</option>
+                      <option value="PATH450">PATH450 (Pathophysiology)</option>
+                      <option value="ADV501">ADV501 (Pharmacology)</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-xs font-bold text-slate-500 mb-1.5 uppercase tracking-wider">
+                      Lecturer Name
+                    </label>
+                    <input
+                      type="text"
+                      value={newDocLecturer}
+                      onChange={(e) => setNewDocLecturer(e.target.value)}
+                      placeholder="e.g. Prof. David Miller"
+                      className="w-full bg-white border border-slate-250 rounded-xl px-3 py-2 text-xs focus:outline-hidden focus:ring-2 focus:ring-teal-500 placeholder-slate-400"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-500 mb-1.5 uppercase tracking-wider">
+                      Academic Level
+                    </label>
+                    <input
+                      type="text"
+                      value={newDocLevel}
+                      onChange={(e) => setNewDocLevel(e.target.value)}
+                      placeholder="e.g. Final Year (Level 500)"
+                      className="w-full bg-white border border-slate-250 rounded-xl px-3 py-2 text-xs focus:outline-hidden focus:ring-2 focus:ring-teal-500 placeholder-slate-400"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-500 mb-1.5 uppercase tracking-wider">
+                    Document / Notes Content *
+                  </label>
+                  <textarea
+                    rows={6}
+                    required
+                    value={newDocContent}
+                    onChange={(e) => setNewDocContent(e.target.value)}
+                    placeholder="Paste or edit document/lecture notes text here..."
+                    className="w-full bg-white border border-slate-250 rounded-xl p-3 text-xs focus:outline-hidden focus:ring-2 focus:ring-teal-500 placeholder-slate-400 font-sans leading-relaxed"
+                  />
+                </div>
+              </div>
+
+              <div className="px-5 py-3 border-t border-slate-150 bg-slate-50 flex justify-end space-x-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setShowAddDocModal(false)}
+                  className="px-4 py-2 bg-white text-slate-700 border border-slate-250 text-xs font-semibold rounded-lg hover:bg-slate-50 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={!newDocTopic.trim() || !newDocContent.trim()}
+                  className="px-4 py-2 bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold rounded-lg shadow-sm disabled:bg-slate-200 disabled:text-slate-400 cursor-pointer"
+                >
+                  Add to Study Curriculum
+                </button>
+              </div>
+            </form>
+
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: PERSONALIZED USER SIGN IN / SIGN UP */}
+      {showAuthModal && (
+        <div className="fixed inset-0 z-50 overflow-y-auto flex items-center justify-center bg-slate-900/70 p-4 backdrop-blur-xs" id="auth_modal_backdrop">
+          <div className="bg-white rounded-2xl max-w-md w-full border border-slate-200 shadow-2xl flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-150" id="auth_modal_card">
+            
+            {/* Header */}
+            <div className="px-5 py-4 border-b border-slate-100 bg-slate-50 flex items-center justify-between">
+              <div className="flex items-center space-x-2">
+                <div className="p-1.5 bg-teal-600 rounded-lg text-white">
+                  <UserCheck className="w-4 h-4" />
+                </div>
+                <h3 className="font-bold text-slate-900 text-sm sm:text-base">
+                  {authTab === 'login' ? 'Sign In to Pharmora' : 'Create Pharmora Account'}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowAuthModal(false);
+                  resetAuthFields();
+                }}
+                className="text-slate-400 hover:text-slate-600 text-lg font-bold cursor-pointer"
+              >
+                &times;
+              </button>
+            </div>
+
+            {/* Tab Toggles */}
+            <div className="flex border-b border-slate-100">
+              <button
+                type="button"
+                onClick={() => {
+                  setAuthTab('login');
+                  setAuthError(null);
+                }}
+                className={`flex-1 py-3 text-xs sm:text-sm font-semibold transition text-center ${
+                  authTab === 'login'
+                    ? 'text-teal-700 border-b-2 border-teal-600 bg-teal-50/20'
+                    : 'text-slate-500 hover:text-slate-800'
+                }`}
+              >
+                Sign In
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setAuthTab('signup');
+                  setAuthError(null);
+                }}
+                className={`flex-1 py-3 text-xs sm:text-sm font-semibold transition text-center ${
+                  authTab === 'signup'
+                    ? 'text-teal-700 border-b-2 border-teal-600 bg-teal-50/20'
+                    : 'text-slate-500 hover:text-slate-800'
+                }`}
+              >
+                Register
+              </button>
+            </div>
+
+            <form onSubmit={handleAuthSubmit} className="p-5 space-y-4">
+              {authError && (
+                <div className="p-2.5 bg-red-50 border border-red-200 rounded-lg text-red-850 text-xs flex items-center gap-2 font-medium">
+                  <AlertTriangle className="w-4 h-4 text-red-600 shrink-0" />
+                  <span>{authError}</span>
+                </div>
+              )}
+
+              {/* Conditional Name Field for Sign Up */}
+              {authTab === 'signup' && (
+                <div className="space-y-1">
+                  <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider">
+                    Full Name
+                  </label>
+                  <div className="relative">
+                    <span className="absolute inset-y-0 left-0 flex items-center pl-3 text-slate-400">
+                      <User className="w-4 h-4" />
+                    </span>
+                    <input
+                      type="text"
+                      required
+                      value={authName}
+                      onChange={(e) => setAuthName(e.target.value)}
+                      placeholder="e.g. Dr. Jane Smith"
+                      className="w-full bg-white border border-slate-250 rounded-xl pl-9 pr-3 py-2 text-xs focus:outline-hidden focus:ring-2 focus:ring-teal-500 placeholder-slate-400 font-semibold"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {/* Email */}
+              <div className="space-y-1">
+                <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider">
+                  Email Address
+                </label>
+                <div className="relative">
+                  <span className="absolute inset-y-0 left-0 flex items-center pl-3 text-slate-400">
+                    <Mail className="w-4 h-4" />
+                  </span>
+                  <input
+                    type="email"
+                    required
+                    value={authEmail}
+                    onChange={(e) => setAuthEmail(e.target.value)}
+                    placeholder="e.g. student@pharmora.edu"
+                    className="w-full bg-white border border-slate-250 rounded-xl pl-9 pr-3 py-2 text-xs focus:outline-hidden focus:ring-2 focus:ring-teal-500 placeholder-slate-400 font-semibold"
+                  />
+                </div>
+              </div>
+
+              {/* Password */}
+              <div className="space-y-1">
+                <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider">
+                  Password
+                </label>
+                <div className="relative">
+                  <span className="absolute inset-y-0 left-0 flex items-center pl-3 text-slate-400">
+                    <Lock className="w-4 h-4" />
+                  </span>
+                  <input
+                    type="password"
+                    required
+                    value={authPassword}
+                    onChange={(e) => setAuthPassword(e.target.value)}
+                    placeholder="••••••••"
+                    className="w-full bg-white border border-slate-250 rounded-xl pl-9 pr-3 py-2 text-xs focus:outline-hidden focus:ring-2 focus:ring-teal-500 placeholder-slate-400"
+                  />
+                </div>
+              </div>
+
+              {/* Additional Personalization Info */}
+              {authTab === 'signup' && (
+                <div className="grid grid-cols-2 gap-3 pt-1">
+                  <div className="space-y-1">
+                    <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider">
+                      Role / Focus
+                    </label>
+                    <select
+                      value={authRole}
+                      onChange={(e) => setAuthRole(e.target.value)}
+                      className="w-full bg-white border border-slate-250 rounded-xl px-2.5 py-2 text-xs focus:outline-hidden focus:ring-2 focus:ring-teal-500 text-slate-700 font-semibold text-ellipsis overflow-hidden"
+                    >
+                      <option value="Pharmacy Student">Pharmacy Student</option>
+                      <option value="Clinical Pharmacist">Clinical Pharmacist</option>
+                      <option value="Faculty Advisor">Faculty Advisor</option>
+                      <option value="Research Scholar">Research Scholar</option>
+                    </select>
+                  </div>
+                  <div className="space-y-1">
+                    <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider">
+                      Academic Level
+                    </label>
+                    <input
+                      type="text"
+                      value={authLevel}
+                      onChange={(e) => setAuthLevel(e.target.value)}
+                      placeholder="e.g. Level 500"
+                      className="w-full bg-white border border-slate-250 rounded-xl px-2.5 py-2 text-xs focus:outline-hidden focus:ring-2 focus:ring-teal-500 placeholder-slate-400 font-semibold"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {/* Submit Button */}
+              <button
+                type="submit"
+                className="w-full flex items-center justify-center space-x-1.5 bg-teal-600 hover:bg-teal-700 text-white text-xs sm:text-sm font-bold py-2.5 rounded-xl shadow-xs hover:shadow-md transition cursor-pointer"
+              >
+                <LogIn className="w-4 h-4" />
+                <span>{authTab === 'login' ? 'Sign In' : 'Create Account'}</span>
+              </button>
+
+              {/* Demo Account Quick Links */}
+              {authTab === 'login' && (
+                <div className="pt-3 border-t border-slate-100 text-center space-y-2">
+                  <p className="text-[10px] text-slate-400 uppercase tracking-wider font-bold">Or Sign In instantly with Demo Profiles</p>
+                  <div className="flex flex-col gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAuthEmail('student@pharmora.edu');
+                        setAuthPassword('student2026');
+                        setAuthRole('Pharmacy Student');
+                        setAuthLevel('Final Year (Level 500)');
+                        setTimeout(() => {
+                          const mockForm = document.getElementById('auth_modal_card')?.querySelector('form') as HTMLFormElement;
+                          if (mockForm) {
+                            mockForm.dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }));
+                          }
+                        }, 50);
+                      }}
+                      className="text-[11px] font-bold text-slate-700 bg-slate-50 hover:bg-slate-100 border border-slate-200 py-1.5 px-3 rounded-lg flex items-center justify-between transition cursor-pointer"
+                    >
+                      <span className="flex items-center gap-1.5">
+                        <span className="w-1.5 h-1.5 bg-teal-500 rounded-full"></span>
+                        Amina Bello (Student)
+                      </span>
+                      <span className="text-[9px] text-slate-400 font-mono">student@pharmora.edu</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAuthEmail('admin@pharmora.edu');
+                        setAuthPassword('pharmora2026');
+                        setAuthRole('Lead Clinical Instructor');
+                        setAuthLevel('Faculty Advisor');
+                        setTimeout(() => {
+                          const mockForm = document.getElementById('auth_modal_card')?.querySelector('form') as HTMLFormElement;
+                          if (mockForm) {
+                            mockForm.dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }));
+                          }
+                        }, 50);
+                      }}
+                      className="text-[11px] font-bold text-slate-700 bg-slate-50 hover:bg-slate-100 border border-slate-200 py-1.5 px-3 rounded-lg flex items-center justify-between transition cursor-pointer"
+                    >
+                      <span className="flex items-center gap-1.5">
+                        <span className="w-1.5 h-1.5 bg-teal-500 rounded-full"></span>
+                        Dr. Abdul Rahman (Faculty)
+                      </span>
+                      <span className="text-[9px] text-slate-400 font-mono">admin@pharmora.edu</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: ADD CUSTOM DRUG CLASSIFICATION */}
+      {showAddChartModal && (
+        <div className="fixed inset-0 z-50 overflow-y-auto flex items-center justify-center bg-slate-900/70 p-4 backdrop-blur-xs" id="add_chart_modal_backdrop">
+          <div className="bg-white rounded-2xl max-w-lg w-full border border-slate-200 shadow-2xl flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-150" id="add_chart_modal_card">
+            
+            {/* Header */}
+            <div className="px-5 py-4 border-b border-slate-100 bg-slate-50 flex items-center justify-between">
+              <div className="flex items-center space-x-2">
+                <div className="p-1.5 bg-teal-600 rounded-lg text-white">
+                  <Layers className="w-4 h-4" />
+                </div>
+                <h3 className="font-bold text-slate-900 text-sm sm:text-base">
+                  Add Clinical Drug Classification
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowAddChartModal(false)}
+                className="text-slate-400 hover:text-slate-600 text-lg font-bold cursor-pointer"
+              >
+                &times;
+              </button>
+            </div>
+
+            <form onSubmit={handleAddDrugChart} className="p-5 space-y-4">
+              <div className="grid grid-cols-2 gap-4">
+                <div className="space-y-1">
+                  <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider">
+                    Drug Class
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={newChartClass}
+                    onChange={(e) => setNewChartClass(e.target.value)}
+                    placeholder="e.g. Antihypertensives"
+                    className="w-full bg-white border border-slate-250 rounded-xl px-3 py-2 text-xs focus:outline-hidden focus:ring-2 focus:ring-teal-500 placeholder-slate-400 font-semibold"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider">
+                    Subclass / Family
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={newChartSubclass}
+                    onChange={(e) => setNewChartSubclass(e.target.value)}
+                    placeholder="e.g. ACE Inhibitors (ACEIs)"
+                    className="w-full bg-white border border-slate-250 rounded-xl px-3 py-2 text-xs focus:outline-hidden focus:ring-2 focus:ring-teal-500 placeholder-slate-400 font-semibold"
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-1">
+                <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider">
+                  Representative Drugs
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={newChartDrugs}
+                  onChange={(e) => setNewChartDrugs(e.target.value)}
+                  placeholder="e.g. Lisinopril, Enalapril, Ramipril (comma-separated)"
+                  className="w-full bg-white border border-slate-250 rounded-xl px-3 py-2 text-xs focus:outline-hidden focus:ring-2 focus:ring-teal-500 placeholder-slate-400 font-semibold"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider">
+                  Core Mechanism of Action
+                </label>
+                <textarea
+                  required
+                  rows={2}
+                  value={newChartMechanism}
+                  onChange={(e) => setNewChartMechanism(e.target.value)}
+                  placeholder="Summarize the biochemical or therapeutic target pathway..."
+                  className="w-full bg-white border border-slate-250 rounded-xl px-3 py-2 text-xs focus:outline-hidden focus:ring-2 focus:ring-teal-500 placeholder-slate-400"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider">
+                  Critical Monitoring Parameters
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={newChartMonitoring}
+                  onChange={(e) => setNewChartMonitoring(e.target.value)}
+                  placeholder="e.g. Serum Potassium, Blood Pressure, renal function (SCr)"
+                  className="w-full bg-white border border-slate-250 rounded-xl px-3 py-2 text-xs focus:outline-hidden focus:ring-2 focus:ring-teal-500 placeholder-slate-400 font-semibold"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider">
+                  Black Box Warnings / Adverse Effects
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={newChartAdverseEffects}
+                  onChange={(e) => setNewChartAdverseEffects(e.target.value)}
+                  placeholder="e.g. Dry cough (bradykinin accumulation), Angioedema"
+                  className="w-full bg-white border border-slate-250 rounded-xl px-3 py-2 text-xs focus:outline-hidden focus:ring-2 focus:ring-teal-500 placeholder-slate-400 font-semibold"
+                />
+              </div>
+
+              <div className="pt-3 border-t border-slate-100 flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowAddChartModal(false)}
+                  className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-650 rounded-xl text-xs font-semibold cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 bg-teal-650 hover:bg-teal-750 text-white rounded-xl text-xs font-bold shadow-sm cursor-pointer"
+                >
+                  Save Classification
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: ADD CUSTOM PHARMACY MNEMONIC */}
+      {showAddMnemonicModal && (
+        <div className="fixed inset-0 z-50 overflow-y-auto flex items-center justify-center bg-slate-900/70 p-4 backdrop-blur-xs" id="add_mnemonic_modal_backdrop">
+          <div className="bg-white rounded-2xl max-w-md w-full border border-slate-200 shadow-2xl flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-150" id="add_mnemonic_modal_card">
+            
+            {/* Header */}
+            <div className="px-5 py-4 border-b border-slate-100 bg-slate-50 flex items-center justify-between">
+              <div className="flex items-center space-x-2">
+                <div className="p-1.5 bg-amber-500 rounded-lg text-white">
+                  <Lightbulb className="w-4 h-4 fill-amber-100 text-white" />
+                </div>
+                <h3 className="font-bold text-slate-900 text-sm sm:text-base">
+                  Add High-Yield Mnemonic
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowAddMnemonicModal(false)}
+                className="text-slate-400 hover:text-slate-600 text-lg font-bold cursor-pointer"
+              >
+                &times;
+              </button>
+            </div>
+
+            <form onSubmit={handleAddMnemonic} className="p-5 space-y-4">
+              <div className="space-y-1">
+                <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider">
+                  Mnemonic Topic / Concept
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={newMnemonicConcept}
+                  onChange={(e) => setNewMnemonicConcept(e.target.value)}
+                  placeholder="e.g. Beta-Blocker Selectivity"
+                  className="w-full bg-white border border-slate-250 rounded-xl pl-3 pr-3 py-2 text-xs focus:outline-hidden focus:ring-2 focus:ring-teal-500 placeholder-slate-400 font-semibold"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider">
+                  Mnemonic Code / Phrase
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={newMnemonicPhrase}
+                  onChange={(e) => setNewMnemonicPhrase(e.target.value)}
+                  placeholder="e.g. BEAM (Cardioselective Beta-1 Blockers)"
+                  className="w-full bg-white border border-slate-250 rounded-xl pl-3 pr-3 py-2 text-xs focus:outline-hidden focus:ring-2 focus:ring-teal-500 placeholder-slate-400 font-extrabold text-teal-700 bg-teal-50/10"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider">
+                  Clinical Application / Breakdown
+                </label>
+                <textarea
+                  required
+                  rows={4}
+                  value={newMnemonicExplanation}
+                  onChange={(e) => setNewMnemonicExplanation(e.target.value)}
+                  placeholder="Explain what each letter represents and its therapeutic value..."
+                  className="w-full bg-white border border-slate-250 rounded-xl pl-3 pr-3 py-2 text-xs focus:outline-hidden focus:ring-2 focus:ring-teal-500 placeholder-slate-400"
+                />
+              </div>
+
+              <div className="pt-3 border-t border-slate-100 flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowAddMnemonicModal(false)}
+                  className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-650 rounded-xl text-xs font-semibold cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 bg-teal-650 hover:bg-teal-750 text-white rounded-xl text-xs font-bold shadow-sm cursor-pointer"
+                >
+                  Save Mnemonic
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+    </div>
+  );
+}

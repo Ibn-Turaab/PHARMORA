@@ -1,0 +1,6 @@
+{
+  "name": "Pharmora",
+  "description": "An AI-powered pharmacy platform designed for pharmacy students, interns, lecturers, and practicing pharmacists, featuring intelligent clinical decision support, drug information search, calculations, and an advanced Final-Year Revision Hub.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

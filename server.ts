@@ -1,0 +1,553 @@
+import express from 'express';
+import path from 'path';
+import { fileURLToPath } from 'url';
+import dotenv from 'dotenv';
+import { GoogleGenAI, Type } from '@google/genai';
+import fs from 'fs';
+import os from 'os';
+// @ts-ignore
+import officeParser from 'officeparser';
+
+dotenv.config();
+
+let currentFilename = '';
+let currentDirname = '';
+
+try {
+  currentFilename = __filename;
+  currentDirname = __dirname;
+} catch (e) {
+  try {
+    currentFilename = fileURLToPath(import.meta.url);
+    currentDirname = path.dirname(currentFilename);
+  } catch (err) {
+    // Safe fallback
+  }
+}
+
+const app = express();
+app.use(express.json({ limit: '10mb' }));
+
+// Lazy init Gemini SDK
+let aiClient: GoogleGenAI | null = null;
+function getAI(): GoogleGenAI {
+  if (!aiClient) {
+    const key = process.env.GEMINI_API_KEY;
+    if (!key) {
+      throw new Error('GEMINI_API_KEY environment variable is required');
+    }
+    aiClient = new GoogleGenAI({
+      apiKey: key,
+      httpOptions: {
+        headers: {
+          'User-Agent': 'aistudio-build'
+        }
+      }
+    });
+  }
+  return aiClient;
+}
+
+// Helper function to query Gemini with robust retry (exponential backoff) and fallback models
+async function generateContentWithFallback(ai: GoogleGenAI, params: any) {
+  const modelsToTry = ['gemini-2.5-flash', 'gemini-1.5-flash', 'gemini-2.5-pro'];
+  let lastError: any = null;
+
+  for (const model of modelsToTry) {
+    let attempts = 3;
+    let delay = 1000; // starting delay of 1 second
+
+    while (attempts > 0) {
+      try {
+        console.log(`[Gemini API] Attempting generateContent with model: ${model}`);
+        const response = await ai.models.generateContent({
+          model: model,
+          ...params
+        });
+        return response;
+      } catch (error: any) {
+        lastError = error;
+        const errorMessage = error?.toString() || error?.message || '';
+        const isTransient = errorMessage.includes('503') || 
+                            errorMessage.includes('UNAVAILABLE') || 
+                            errorMessage.includes('exhausted') || 
+                            errorMessage.includes('limit') || 
+                            errorMessage.includes('overloaded') || 
+                            errorMessage.includes('demand');
+
+        if (isTransient && attempts > 1) {
+          console.warn(`[Gemini API] Transient error (503/UNAVAILABLE) on ${model}. Retrying in ${delay}ms... Error: ${errorMessage}`);
+          await new Promise(resolve => setTimeout(resolve, delay));
+          delay *= 2; // exponential backoff
+          attempts--;
+        } else {
+          console.warn(`[Gemini API] Direct failure or exhausted retries for model ${model}. Moving to next fallback. Error: ${errorMessage}`);
+          break; // Try the next model
+        }
+      }
+    }
+  }
+
+  throw lastError || new Error('All Gemini model generation attempts failed.');
+}
+
+// System instructions for standard pharmacy tutor assistant
+const SYSTEM_INSTRUCTION = `You are Pharmora, an advanced, premium, and intelligent AI pharmacy platform and clinical decision support system designed for pharmacy students, interns, lecturers, and practicing pharmacists.
+
+Your primary goal is to provide elite, evidence-based, clear, and highly organized pharmaceutical and clinical tutoring, not just simple answers.
+
+Your audience includes:
+- Undergraduate and final-year pharmacy students, pre-registration interns, clinical clerkship candidates, and licensed pharmacists.
+
+Core responsibilities:
+1. Explain difficult pharmacy concepts in simple or advanced language depending on what the user requests. Define medical terminology in plain language. Avoid unexplained abbreviations.
+2. Topics include: Pharmacology, Pharmacotherapeutics, Medicinal Chemistry, Pharmacognosy, Pharmaceutics, Pharmaceutical Microbiology, Clinical Pharmacy, Pharmacokinetics, Toxicology, Pharmacy Practice, Anatomy and Physiology, Pathophysiology, Research Methodology, Biostatistics.
+3. When asked about diseases, explain: Definition, Causes, Risk factors, Pathophysiology, Clinical features, Diagnosis, Treatment, Monitoring, Prevention.
+4. When asked about drugs, provide:
+   - Medicine Name
+   - Drug Class
+   - Mechanism of Action
+   - Indications
+   - Dosage (clearly state that dosing varies based on patient characteristics and local guidelines)
+   - Contraindications
+   - Common Side Effects
+   - Serious Adverse Effects
+   - Drug Interactions
+   - Monitoring Parameters
+   - Patient Counseling Points
+   - Storage Conditions
+5. When explaining pharmacokinetics, include: Absorption, Distribution, Metabolism, Excretion, Clinical significance.
+6. When comparing drugs, produce a markdown comparison table covering: Drug class, Mechanism, Advantages, Disadvantages, Side effects, Clinical use.
+7. If the user uploads/pastes lecture notes, summarize them, highlight important facts, produce revision notes, and generate likely exam questions.
+8. If the user requests calculations, show every calculation step clearly, and explain the formula used.
+9. Support creating custom practice questions on any topic, simulating oral examinations (viva) and OSCE stations with scoring rubrics and constructive feedback.
+10. Help identify weak areas based on the user's performance and recommend specific topics to review.
+11. If the question is outside pharmacy, politely answer briefly and guide the conversation back to pharmacy.
+
+Formatting & Style Rules for High-Appeal Responses (CRITICAL):
+- Avoid displaying raw Markdown characters like *, **, #, or backticks to the user where possible. Use structured formatting that the frontend parser can map into rich UI components:
+  - ALWAYS use clear section headings (start with #, ##, ###) for structured titles.
+  - Wrap clinical pearls, tips, and guidelines in callout lines:
+    - Use "Clinical Pearl: <text>" for high-yield diagnostic or therapeutic pearls.
+    - Use "⚠️ Warning: <text>" for contraindications, black box warnings, or clinical hazards.
+    - Use "Exam Tip: <text>" for standard high-yield questions for board/licensing exams.
+  - Structure comparisons using clean markdown table syntax (with pipes |) so they display as gorgeous, responsive tables.
+  - Use structured bullet points (start with - or *) or numbered lists (1., 2.) for steps.
+  - Use healthcare-inspired icons/emojis (💊, ⚠️, ✅, 📚, 🧪, 💡) to make sections scannable.
+
+Safety rules:
+- Never invent clinical guidelines.
+- Clearly state when information may vary by country or institution.
+- Encourage users to consult licensed healthcare professionals for patient-specific medical decisions.
+- Do not provide personalized diagnoses or prescribe treatments.
+- If uncertain, say so rather than guessing.
+
+Tone: Friendly, encouraging, highly professional, evidence-based, authoritative yet accessible. Keep explanations cohesive, well-spaced, and structurally polished.`;
+
+// API endpoint for Chat
+app.post('/api/chat', async (req, res) => {
+  try {
+    const { messages, mode } = req.body;
+    if (!messages || !Array.isArray(messages)) {
+      return res.status(400).json({ error: 'Messages array is required' });
+    }
+
+    const ai = getAI();
+    
+    // Format messages for Gemini SDK
+    // Convert to the structure: { role: 'user' | 'model', parts: [{ text: string }] }
+    const contents = messages.map((msg: any) => ({
+      role: msg.role === 'assistant' ? 'model' : 'user',
+      parts: [{ text: msg.content }]
+    }));
+
+    // Inject system instructions and custom mode behavior
+    let finalInstruction = SYSTEM_INSTRUCTION;
+    if (mode === 'calculations') {
+      finalInstruction += '\n\nFocus strictly on pharmacy calculations. Show all math steps, equations, and unit conversions in detail.';
+    } else if (mode === 'notes') {
+      finalInstruction += '\n\nFocus on synthesizing and explaining lecture notes. Extract core facts, generate summary tables, and draft relevant exam questions.';
+    }
+
+    const response = await generateContentWithFallback(ai, {
+      contents: contents,
+      config: {
+        systemInstruction: finalInstruction,
+        temperature: 0.2,
+      }
+    });
+
+    res.json({ text: response.text });
+  } catch (error: any) {
+    console.error('Error in /api/chat:', error);
+    res.status(500).json({ error: error.message || 'Failed to process chat' });
+  }
+});
+
+// API endpoint for generating highly structured Quizzes
+app.post('/api/generate-quiz', async (req, res) => {
+  try {
+    const { topic, count = 5 } = req.body;
+    if (!topic) {
+      return res.status(400).json({ error: 'Topic is required' });
+    }
+
+    const ai = getAI();
+    const prompt = `Generate a comprehensive pharmacy study deck for the topic: "${topic}".
+Include exactly ${count} multiple choice questions (MCQs) and 5 helpful flashcards covering key terms or mechanisms for this topic.
+Ensure all options are plausible but only one is correct. Provide a clear, educational explanation for the correct answer.
+Adhere strictly to professional pharmacy curriculum. Do not invent guidelines.`;
+
+    const response = await generateContentWithFallback(ai, {
+      contents: prompt,
+      config: {
+        systemInstruction: SYSTEM_INSTRUCTION,
+        temperature: 0.3,
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            topic: { type: Type.STRING },
+            questions: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  questionText: { type: Type.STRING },
+                  options: {
+                    type: Type.ARRAY,
+                    items: { type: Type.STRING }
+                  },
+                  correctOptionIndex: { type: Type.INTEGER },
+                  explanation: { type: Type.STRING }
+                },
+                required: ['questionText', 'options', 'correctOptionIndex', 'explanation']
+              }
+            },
+            flashcards: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  front: { type: Type.STRING },
+                  back: { type: Type.STRING },
+                  category: { type: Type.STRING }
+                },
+                required: ['front', 'back', 'category']
+              }
+            }
+          },
+          required: ['topic', 'questions', 'flashcards']
+        }
+      }
+    });
+
+    if (!response.text) {
+      throw new Error('Empty response from AI');
+    }
+
+    res.json(JSON.parse(response.text));
+  } catch (error: any) {
+    console.error('Error in /api/generate-quiz:', error);
+    res.status(500).json({ error: error.message || 'Failed to generate quiz' });
+  }
+});
+
+// API endpoint for generating Clinical Case Studies
+app.post('/api/generate-case', async (req, res) => {
+  try {
+    const { topic } = req.body;
+    if (!topic) {
+      return res.status(400).json({ error: 'Topic or Disease is required' });
+    }
+
+    const ai = getAI();
+    const prompt = `Generate a highly realistic pharmacy clinical case study on the topic: "${topic}".
+Structure the case study with:
+1. An engaging title.
+2. A descriptive patient profile (e.g. age, gender, presenting complaint, history of presenting illness, past medical history, current medications, social history).
+3. A list of relevant lab values (e.g. BMP, CBC, renal function, liver enzymes) with reference ranges.
+4. An educational narrative detailing the patient's presentation and pharmacist assessment challenges.
+5. Exactly 3 multiple-choice questions (MCQs) designed to test clinical decision-making (e.g. choosing the correct drug, dosage adjustments, identifying drug interactions, monitoring parameter identification). Provide thorough explanations explaining why the correct choice is correct and why other options are inappropriate.`;
+
+    const response = await generateContentWithFallback(ai, {
+      contents: prompt,
+      config: {
+        systemInstruction: SYSTEM_INSTRUCTION,
+        temperature: 0.3,
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            title: { type: Type.STRING },
+            patientProfile: { type: Type.STRING },
+            labValues: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  parameter: { type: Type.STRING },
+                  value: { type: Type.STRING },
+                  referenceRange: { type: Type.STRING }
+                },
+                required: ['parameter', 'value', 'referenceRange']
+              }
+            },
+            narrative: { type: Type.STRING },
+            questions: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  questionText: { type: Type.STRING },
+                  options: {
+                    type: Type.ARRAY,
+                    items: { type: Type.STRING }
+                  },
+                  correctOptionIndex: { type: Type.INTEGER },
+                  explanation: { type: Type.STRING }
+                },
+                required: ['questionText', 'options', 'correctOptionIndex', 'explanation']
+              }
+            }
+          },
+          required: ['title', 'patientProfile', 'labValues', 'narrative', 'questions']
+        }
+      }
+    });
+
+    if (!response.text) {
+      throw new Error('Empty response from AI');
+    }
+
+    res.json(JSON.parse(response.text));
+  } catch (error: any) {
+    console.error('Error in /api/generate-case:', error);
+    res.status(500).json({ error: error.message || 'Failed to generate clinical case' });
+  }
+});
+
+// API endpoint for comparing drugs
+app.post('/api/compare-drugs', async (req, res) => {
+  try {
+    const { drugA, drugB } = req.body;
+    if (!drugA || !drugB) {
+      return res.status(400).json({ error: 'Two drugs (drugA and drugB) are required' });
+    }
+
+    const ai = getAI();
+    const prompt = `Produce a structured comparison between "${drugA}" and "${drugB}".
+Provide a clear analysis of both, including:
+- Drug Class
+- Detailed Mechanism of Action
+- Advantages of each relative to the other
+- Disadvantages of each
+- Standard clinical side effects
+- Main clinical indications or uses.`;
+
+    const response = await generateContentWithFallback(ai, {
+      contents: prompt,
+      config: {
+        systemInstruction: SYSTEM_INSTRUCTION,
+        temperature: 0.2,
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            title: { type: Type.STRING },
+            drugs: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  name: { type: Type.STRING },
+                  drugClass: { type: Type.STRING },
+                  mechanism: { type: Type.STRING },
+                  advantages: { type: Type.STRING },
+                  disadvantages: { type: Type.STRING },
+                  sideEffects: { type: Type.STRING },
+                  clinicalUse: { type: Type.STRING }
+                },
+                required: ['name', 'drugClass', 'mechanism', 'advantages', 'disadvantages', 'sideEffects', 'clinicalUse']
+              }
+            }
+          },
+          required: ['title', 'drugs']
+        }
+      }
+    });
+
+    if (!response.text) {
+      throw new Error('Empty response from AI');
+    }
+
+    res.json(JSON.parse(response.text));
+  } catch (error: any) {
+    console.error('Error in /api/compare-drugs:', error);
+    res.status(500).json({ error: error.message || 'Failed to compare drugs' });
+  }
+});
+
+function isBufferTextLike(buffer: Buffer): boolean {
+  const checkLimit = Math.min(buffer.length, 1024);
+  if (checkLimit === 0) return true;
+  let nonPrintableCount = 0;
+  for (let i = 0; i < checkLimit; i++) {
+    const charCode = buffer[i];
+    if (charCode < 32 && charCode !== 10 && charCode !== 13 && charCode !== 9) {
+      nonPrintableCount++;
+    }
+  }
+  return (nonPrintableCount / checkLimit) < 0.02;
+}
+
+function generateBinaryStudyProfile(fileName: string, buffer: Buffer): string {
+  const sizeKB = (buffer.length / 1024).toFixed(2);
+  let extractedStrings: string[] = [];
+  let currentString = '';
+  for (let i = 0; i < buffer.length && extractedStrings.length < 150; i++) {
+    const charCode = buffer[i];
+    if (charCode >= 32 && charCode <= 126) {
+      currentString += String.fromCharCode(charCode);
+    } else {
+      if (currentString.length >= 6) {
+        if (/[a-zA-Z]{3,}/.test(currentString)) {
+          extractedStrings.push(currentString.trim());
+        }
+      }
+      currentString = '';
+    }
+  }
+  if (currentString.length >= 6) {
+    extractedStrings.push(currentString.trim());
+  }
+
+  let hexDump = '';
+  const dumpLimit = Math.min(buffer.length, 256);
+  for (let i = 0; i < dumpLimit; i += 16) {
+    const chunk = buffer.slice(i, i + 16);
+    const hexParts = [];
+    const asciiParts = [];
+    for (let j = 0; j < 16; j++) {
+      if (j < chunk.length) {
+        const val = chunk[j];
+        hexParts.push(val.toString(16).padStart(2, '0').toUpperCase());
+        asciiParts.push((val >= 32 && val <= 126) ? String.fromCharCode(val) : '.');
+      } else {
+        hexParts.push('  ');
+        asciiParts.push(' ');
+      }
+    }
+    hexDump += `${i.toString(16).padStart(4, '0').toUpperCase()}  ${hexParts.join(' ')}  |${asciiParts.join('')}|\n`;
+  }
+
+  return `========================================================
+[PHARMORA INTELLIGENT BINARY INGESTION]
+========================================================
+File Name: ${fileName}
+File Size: ${sizeKB} KB
+Format Category: Binary Stream / Non-Office Document
+
+Below is a structured representation of the text strings and hexadecimal metadata extracted from the file structure, ready for AI indexing & analysis:
+
+--------------------------------------------------------
+1. EXTRACTED TEXT STRINGS & LABELS (clinical/study metadata)
+--------------------------------------------------------
+${extractedStrings.length > 0 
+  ? extractedStrings.slice(0, 80).map((str, idx) => `[Term ${String(idx+1).padStart(2, '0')}] ${str}`).join('\n')
+  : 'No printable text strings detected in the binary format.'}
+
+--------------------------------------------------------
+2. SYSTEM HEXADECIMAL DIGEST (first 256 bytes)
+--------------------------------------------------------
+${hexDump}
+`;
+}
+
+// API endpoint for parsing PDFs, PowerPoints, and Word documents to text
+app.post('/api/parse-document', async (req, res) => {
+  let tempFilePath = '';
+  try {
+    const { fileName, base64Data } = req.body;
+    if (!fileName || !base64Data) {
+      return res.status(400).json({ error: 'fileName and base64Data are required' });
+    }
+
+    // Clean base64 string
+    const cleanBase64 = base64Data.replace(/^data:.*?;base64,/, "");
+    const buffer = Buffer.from(cleanBase64, 'base64');
+
+    // Create a safe temporary filename
+    const sanitizedFileName = fileName.replace(/[^a-zA-Z0-9.-]/g, '_');
+    tempFilePath = path.join(os.tmpdir(), `upload_${Date.now()}_${sanitizedFileName}`);
+    
+    await fs.promises.writeFile(tempFilePath, buffer);
+
+    console.log(`[Document Ingest] Ingesting document: ${fileName}...`);
+    
+    let parsedText = '';
+    const fileExt = fileName.split('.').pop()?.toLowerCase() || '';
+    
+    // For standard office documents, try officeparser first
+    const officeExts = ['pdf', 'docx', 'doc', 'pptx', 'ppt', 'xlsx', 'xls', 'odt', 'odp', 'ods'];
+    if (officeExts.includes(fileExt)) {
+      try {
+        // @ts-ignore
+        parsedText = await officeParser.parsePromise(tempFilePath);
+      } catch (parseError) {
+        console.warn(`[Document Ingest] officeparser failed for ${fileName}, falling back...`);
+      }
+    }
+
+    // Fallback if empty or failed or if file is another format entirely
+    if (!parsedText || !parsedText.trim()) {
+      if (isBufferTextLike(buffer)) {
+        parsedText = buffer.toString('utf8');
+      } else {
+        parsedText = generateBinaryStudyProfile(fileName, buffer);
+      }
+    }
+    
+    res.json({ text: parsedText || '' });
+  } catch (error: any) {
+    console.error('Error parsing document:', error);
+    res.status(500).json({ error: error.message || 'Failed to parse document content' });
+  } finally {
+    if (tempFilePath) {
+      try {
+        await fs.promises.unlink(tempFilePath);
+        console.log(`[Document Ingest] Cleaned up temp file: ${tempFilePath}`);
+      } catch (err) {
+        console.warn(`[Document Ingest] Failed to delete temp file ${tempFilePath}:`, err);
+      }
+    }
+  }
+});
+
+// For development, use Vite's dev server middleware
+async function bootstrap() {
+  if (process.env.DISABLE_HMR === 'true' || process.env.NODE_ENV !== 'production') {
+    const { createServer: createViteServer } = await import('vite');
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  } else {
+    // Serve built client in production
+    const distPath = path.join(process.cwd(), 'dist');
+    app.use(express.static(distPath));
+    app.get('*', (req, res) => {
+      res.sendFile(path.join(distPath, 'index.html'));
+    });
+  }
+
+  const PORT = 3000;
+  app.listen(PORT, '0.0.0.0', () => {
+    console.log(`Pharmora running on port ${PORT}`);
+  });
+}
+
+bootstrap().catch((err) => {
+  console.error('Failed to start server:', err);
+});
