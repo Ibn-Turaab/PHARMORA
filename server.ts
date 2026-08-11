@@ -388,6 +388,114 @@ Provide a clear analysis of both, including:
   }
 });
 
+// API endpoint for comprehensive Drug Information
+app.post('/api/drug-info', async (req, res) => {
+  try {
+    const { query } = req.body;
+    if (!query || !query.trim()) {
+      return res.status(400).json({ error: 'Drug query is required' });
+    }
+
+    const ai = getAI();
+    const prompt = `Provide an authoritative, highly detailed, educational pharmacy drug profile for: "${query}".
+
+Identify whether the search query is a generic medicine name, a brand name, or a drug class.
+- If it is a brand name (e.g., "Augmentin", "Glucophage", "Panadol"), state the primary generic name and list common brand names.
+- If the search term is vague or ambiguous (e.g., "Beta Blockers", "Aspirin vs Tylenol", "Pills for fever"), set "isAmbiguous": true, list 3-5 specific medication options in "ambiguousOptions", and provide a helpful "clarificationPrompt".
+- Otherwise, generate a complete, structured clinical drug profile adhering to professional evidence-based pharmaceutical guidelines.
+
+Ensure all 20 clinical sections are thoroughly filled:
+1. genericName
+2. brandNames (array of strings)
+3. drugClass
+4. therapeuticClass
+5. mechanismOfAction (detailed biochemical mechanism)
+6. indications (array of specific clinical uses)
+7. dosageForms (array of available forms, e.g. tablets, capsules, IV, syrup)
+8. routesOfAdministration (array, e.g. Oral PO, IV, Topical)
+9. commonAdverseEffects (array of frequent side effects)
+10. seriousAdverseEffects (array of severe/rare hazards, e.g. anaphylaxis, organ toxicities)
+11. contraindications (array of strict contraindications)
+12. precautionsAndWarnings (array of black box warnings, dose adjustments, special populations)
+13. drugInteractions (array of key drug-drug interactions)
+14. foodInteractions (array of relevant food/drink interactions)
+15. pharmacokinetics (object with absorption, distribution, metabolism, excretion, halfLife)
+16. monitoringParameters (array of lab/clinical parameters)
+17. patientCounselingPoints (array of essential patient instructions)
+18. storageInformation (temperature, light, reconstitution stability)
+19. clinicalPearls (array of high-yield exam/clinical pearls starting with 'Clinical Pearl:', 'Exam Tip:', '⚠️ Warning:')
+20. quickRevisionSummary (concise summary paragraph for rapid study revision)
+
+Adhere strictly to official pharmaceutical references (USP, BNF, Lexicomp, FDA labels). Do not invent guidelines or specific unverified patient prescriptions.`;
+
+    const response = await generateContentWithFallback(ai, {
+      contents: prompt,
+      config: {
+        systemInstruction: SYSTEM_INSTRUCTION,
+        temperature: 0.2,
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            id: { type: Type.STRING },
+            genericName: { type: Type.STRING },
+            brandNames: { type: Type.ARRAY, items: { type: Type.STRING } },
+            drugClass: { type: Type.STRING },
+            therapeuticClass: { type: Type.STRING },
+            mechanismOfAction: { type: Type.STRING },
+            indications: { type: Type.ARRAY, items: { type: Type.STRING } },
+            dosageForms: { type: Type.ARRAY, items: { type: Type.STRING } },
+            routesOfAdministration: { type: Type.ARRAY, items: { type: Type.STRING } },
+            commonAdverseEffects: { type: Type.ARRAY, items: { type: Type.STRING } },
+            seriousAdverseEffects: { type: Type.ARRAY, items: { type: Type.STRING } },
+            contraindications: { type: Type.ARRAY, items: { type: Type.STRING } },
+            precautionsAndWarnings: { type: Type.ARRAY, items: { type: Type.STRING } },
+            drugInteractions: { type: Type.ARRAY, items: { type: Type.STRING } },
+            foodInteractions: { type: Type.ARRAY, items: { type: Type.STRING } },
+            pharmacokinetics: {
+              type: Type.OBJECT,
+              properties: {
+                absorption: { type: Type.STRING },
+                distribution: { type: Type.STRING },
+                metabolism: { type: Type.STRING },
+                excretion: { type: Type.STRING },
+                halfLife: { type: Type.STRING }
+              },
+              required: ['absorption', 'distribution', 'metabolism', 'excretion', 'halfLife']
+            },
+            monitoringParameters: { type: Type.ARRAY, items: { type: Type.STRING } },
+            patientCounselingPoints: { type: Type.ARRAY, items: { type: Type.STRING } },
+            storageInformation: { type: Type.STRING },
+            clinicalPearls: { type: Type.ARRAY, items: { type: Type.STRING } },
+            quickRevisionSummary: { type: Type.STRING },
+            isAmbiguous: { type: Type.BOOLEAN },
+            ambiguousOptions: { type: Type.ARRAY, items: { type: Type.STRING } },
+            clarificationPrompt: { type: Type.STRING },
+            matchedBrandName: { type: Type.STRING }
+          },
+          required: [
+            'genericName', 'brandNames', 'drugClass', 'therapeuticClass',
+            'mechanismOfAction', 'indications', 'dosageForms', 'routesOfAdministration',
+            'commonAdverseEffects', 'seriousAdverseEffects', 'contraindications',
+            'precautionsAndWarnings', 'drugInteractions', 'foodInteractions',
+            'pharmacokinetics', 'monitoringParameters', 'patientCounselingPoints',
+            'storageInformation', 'clinicalPearls', 'quickRevisionSummary'
+          ]
+        }
+      }
+    });
+
+    if (!response.text) {
+      throw new Error('Empty response from AI');
+    }
+
+    res.json(JSON.parse(response.text));
+  } catch (error: any) {
+    console.error('Error in /api/drug-info:', error);
+    res.status(500).json({ error: error.message || 'Failed to generate drug information profile' });
+  }
+});
+
 function isBufferTextLike(buffer: Buffer): boolean {
   const checkLimit = Math.min(buffer.length, 1024);
   if (checkLimit === 0) return true;

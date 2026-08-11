@@ -58,9 +58,18 @@ import {
   Lock,
   Mail,
   Languages,
-  Globe
+  Globe,
+  Users,
+  UserPlus,
+  ShieldCheck,
+  Unlock,
+  FileSpreadsheet,
+  Eye,
+  Filter,
+  Pill
 } from 'lucide-react';
-import { Message, MCQQuestion, QuizData, Flashcard, ClinicalCase, DrugComparison, ComparedDrug, LabValue } from './types';
+import { Message, MCQQuestion, QuizData, Flashcard, ClinicalCase, DrugComparison, ComparedDrug, LabValue, RegisteredUser, DrugProfile } from './types';
+import { VERIFIED_DRUG_DATABASE, POPULAR_SEARCHES, classNamesBrandMappings } from './data/drugDatabase';
 import { 
   REVISION_NOTES, 
   PAST_EXAMS, 
@@ -295,7 +304,7 @@ const SUGGESTIONS = [
 ];
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState<'chat' | 'compare' | 'quiz' | 'cases' | 'calculators' | 'timer' | 'revision'>('chat');
+  const [activeTab, setActiveTab] = useState<'chat' | 'druginfo' | 'quiz' | 'cases' | 'calculators' | 'timer' | 'revision'>('druginfo');
 
   // Pomodoro Study Timer State
   const [timerSecondsLeft, setTimerSecondsLeft] = useState<number>(25 * 60);
@@ -449,6 +458,100 @@ export default function App() {
   const [authRole, setAuthRole] = useState('Pharmacy Student');
   const [authLevel, setAuthLevel] = useState('Final Year (Level 500)');
   const [authError, setAuthError] = useState<string | null>(null);
+
+  // Registered Users Registry & Hidden Admin Dashboard States
+  const INITIAL_REGISTERED_USERS: RegisteredUser[] = [
+    {
+      id: 'usr-admin-101',
+      name: 'Dr. Abdul Rahman',
+      email: 'admin@pharmora.edu',
+      role: 'Lead Clinical Instructor',
+      level: 'Faculty Advisor',
+      registeredAt: '2026-08-01T08:30:00.000Z',
+      status: 'Active',
+      isDemo: true
+    },
+    {
+      id: 'usr-student-102',
+      name: 'Amina Bello',
+      email: 'student@pharmora.edu',
+      role: 'Pharmacy Student',
+      level: 'Final Year (Level 500)',
+      registeredAt: '2026-08-05T10:15:00.000Z',
+      status: 'Active',
+      isDemo: true
+    },
+    {
+      id: 'usr-student-103',
+      name: 'Samuel Okafor',
+      email: 's.okafor@pharmora.edu',
+      role: 'Pharmacy Student',
+      level: 'Penultimate Year (Level 400)',
+      registeredAt: '2026-08-08T14:20:00.000Z',
+      status: 'Active'
+    },
+    {
+      id: 'usr-pharmacist-104',
+      name: 'Dr. Chioma Eze',
+      email: 'c.eze@pharmora.edu',
+      role: 'Clinical Pharmacist',
+      level: 'Post-Graduate Residency',
+      registeredAt: '2026-08-10T11:05:00.000Z',
+      status: 'Active'
+    },
+    {
+      id: 'usr-scholar-105',
+      name: 'Tunde Bakare',
+      email: 't.bakare@pharmora.edu',
+      role: 'Research Scholar',
+      level: 'PharmD / MSc Candidate',
+      registeredAt: '2026-08-10T16:45:00.000Z',
+      status: 'Active'
+    }
+  ];
+
+  const [registeredUsers, setRegisteredUsers] = useState<RegisteredUser[]>(() => {
+    const saved = localStorage.getItem('pharmora_registered_users');
+    if (saved) {
+      try {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      } catch (e) {
+        console.error('Failed to parse registered users:', e);
+      }
+    }
+    return INITIAL_REGISTERED_USERS;
+  });
+
+  useEffect(() => {
+    localStorage.setItem('pharmora_registered_users', JSON.stringify(registeredUsers));
+  }, [registeredUsers]);
+
+  // Admin Access & Demo Profile Security States
+  const [showAdminDashboard, setShowAdminDashboard] = useState(false);
+  const [isAdminUnlocked, setIsAdminUnlocked] = useState(() => {
+    const savedUser = localStorage.getItem('pharmora_user');
+    if (savedUser) {
+      try {
+        const parsed = JSON.parse(savedUser);
+        return parsed?.email === 'admin@pharmora.edu' || parsed?.role?.toLowerCase().includes('instructor');
+      } catch (e) {}
+    }
+    return false;
+  });
+  const [showDemoPasscodePrompt, setShowDemoPasscodePrompt] = useState(false);
+  const [adminPasscode, setAdminPasscode] = useState('');
+  const [passcodeError, setPasscodeError] = useState<string | null>(null);
+
+  // Admin Dashboard Filters & Add User Form
+  const [adminUserSearch, setAdminUserSearch] = useState('');
+  const [adminRoleFilter, setAdminRoleFilter] = useState('ALL');
+  const [showAddUserModal, setShowAddUserModal] = useState(false);
+  const [newUserName, setNewUserName] = useState('');
+  const [newUserEmail, setNewUserEmail] = useState('');
+  const [newUserRole, setNewUserRole] = useState('Pharmacy Student');
+  const [newUserLevel, setNewUserLevel] = useState('Final Year (Level 500)');
+  const [newUserStatus, setNewUserStatus] = useState<'Active' | 'Suspended'>('Active');
 
   const getWelcomeMessage = (currentUser?: any) => {
     const activeUser = currentUser || user;
@@ -623,6 +726,19 @@ export default function App() {
     localStorage.removeItem('pharmora_mnemonics_list');
   };
 
+  const handleVerifyAdminPasscode = (e: React.FormEvent) => {
+    e.preventDefault();
+    setPasscodeError(null);
+    const pass = adminPasscode.trim();
+    if (pass === 'Turaabpharmora2026') {
+      setIsAdminUnlocked(true);
+      setPasscodeError(null);
+      setAdminPasscode('');
+    } else {
+      setPasscodeError('Invalid Admin Passcode. Demo profiles and admin panel are restricted to administrators.');
+    }
+  };
+
   const handleAuthSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     setAuthError(null);
@@ -632,61 +748,168 @@ export default function App() {
       return;
     }
 
+    const cleanEmail = authEmail.trim().toLowerCase();
+
     if (authTab === 'signup') {
-      if (!authName) {
-        setAuthError('Please provide your name.');
+      if (!authName.trim()) {
+        setAuthError('Please provide your full name.');
         return;
       }
-      const newUser = {
-        name: authName,
-        email: authEmail,
+      
+      // Check if user is already registered
+      const existingUser = registeredUsers.find(u => u.email.toLowerCase() === cleanEmail);
+      if (existingUser) {
+        setAuthError('This email address is already registered. Please sign in instead.');
+        return;
+      }
+
+      const newUserObj: RegisteredUser = {
+        id: `usr-${Date.now()}`,
+        name: authName.trim(),
+        email: cleanEmail,
         role: authRole,
-        level: authLevel,
+        level: authLevel.trim() || 'Pharmacy Student',
+        registeredAt: new Date().toISOString(),
+        status: 'Active'
       };
-      localStorage.setItem('pharmora_user', JSON.stringify(newUser));
-      setUser(newUser);
+
+      setRegisteredUsers(prev => [newUserObj, ...prev]);
+
+      const loggedInUser = {
+        name: newUserObj.name,
+        email: newUserObj.email,
+        role: newUserObj.role,
+        level: newUserObj.level,
+      };
+
+      localStorage.setItem('pharmora_user', JSON.stringify(loggedInUser));
+      setUser(loggedInUser);
+
+      if (cleanEmail === 'admin@pharmora.edu') {
+        setIsAdminUnlocked(true);
+      }
+
       setShowAuthModal(false);
       resetAuthFields();
     } else {
-      // Demo accounts or any login for clinical experience
-      if (authEmail === 'admin@pharmora.edu') {
-        const adminUser = {
-          name: 'Dr. Abdul Rahman',
-          email: 'admin@pharmora.edu',
-          role: 'Lead Clinical Instructor',
-          level: 'Faculty Advisor',
+      // LOGIN
+      const foundUser = registeredUsers.find(u => u.email.toLowerCase() === cleanEmail);
+
+      if (foundUser) {
+        if (foundUser.status === 'Suspended') {
+          setAuthError('Your account has been suspended by the administrator. Please contact faculty support.');
+          return;
+        }
+
+        const activeUser = {
+          name: foundUser.name,
+          email: foundUser.email,
+          role: foundUser.role,
+          level: foundUser.level,
         };
-        localStorage.setItem('pharmora_user', JSON.stringify(adminUser));
-        setUser(adminUser);
-        setShowAuthModal(false);
-        resetAuthFields();
-      } else if (authEmail === 'student@pharmora.edu') {
-        const studentUser = {
-          name: 'Amina Bello',
-          email: 'student@pharmora.edu',
-          role: 'Pharmacy Student',
-          level: 'Final Year (Level 500)',
-        };
-        localStorage.setItem('pharmora_user', JSON.stringify(studentUser));
-        setUser(studentUser);
+
+        localStorage.setItem('pharmora_user', JSON.stringify(activeUser));
+        setUser(activeUser);
+
+        if (cleanEmail === 'admin@pharmora.edu' || foundUser.role.toLowerCase().includes('instructor')) {
+          setIsAdminUnlocked(true);
+        }
+
         setShowAuthModal(false);
         resetAuthFields();
       } else {
-        // Dynamic login support (accept any registered/new credentials)
-        const guestName = authEmail.split('@')[0].replace(/[._]/g, ' ');
+        // Dynamic fallback user creation
+        const guestName = cleanEmail.split('@')[0].replace(/[._]/g, ' ');
         const formattedName = guestName.charAt(0).toUpperCase() + guestName.slice(1);
-        const dynamicUser = {
+        const dynamicUserObj: RegisteredUser = {
+          id: `usr-${Date.now()}`,
           name: formattedName || 'Pharmora Scholar',
-          email: authEmail,
+          email: cleanEmail,
           role: authRole,
           level: authLevel,
+          registeredAt: new Date().toISOString(),
+          status: 'Active'
+        };
+
+        setRegisteredUsers(prev => [dynamicUserObj, ...prev]);
+
+        const dynamicUser = {
+          name: dynamicUserObj.name,
+          email: dynamicUserObj.email,
+          role: dynamicUserObj.role,
+          level: dynamicUserObj.level,
         };
         localStorage.setItem('pharmora_user', JSON.stringify(dynamicUser));
         setUser(dynamicUser);
+
+        if (cleanEmail === 'admin@pharmora.edu') {
+          setIsAdminUnlocked(true);
+        }
+
         setShowAuthModal(false);
         resetAuthFields();
       }
     }
+  };
+
+  const handleDeleteRegisteredUser = (id: string) => {
+    if (window.confirm('Are you sure you want to remove this user from the registry?')) {
+      setRegisteredUsers(prev => prev.filter(u => u.id !== id));
+    }
+  };
+
+  const handleToggleUserStatus = (id: string) => {
+    setRegisteredUsers(prev => prev.map(u => {
+      if (u.id === id) {
+        return {
+          ...u,
+          status: u.status === 'Active' ? 'Suspended' : 'Active'
+        };
+      }
+      return u;
+    }));
+  };
+
+  const handleAddUserManually = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newUserName.trim() || !newUserEmail.trim()) return;
+
+    const cleanEmail = newUserEmail.trim().toLowerCase();
+    if (registeredUsers.some(u => u.email.toLowerCase() === cleanEmail)) {
+      alert('A user with this email address is already registered.');
+      return;
+    }
+
+    const newUserObj: RegisteredUser = {
+      id: `usr-${Date.now()}`,
+      name: newUserName.trim(),
+      email: cleanEmail,
+      role: newUserRole,
+      level: newUserLevel.trim() || 'Pharmacy Student',
+      registeredAt: new Date().toISOString(),
+      status: newUserStatus
+    };
+
+    setRegisteredUsers(prev => [newUserObj, ...prev]);
+    setNewUserName('');
+    setNewUserEmail('');
+    setShowAddUserModal(false);
+  };
+
+  const handleExportUsersCSV = () => {
+    const headers = 'ID,Name,Email,Role,Academic Level,Registered At,Status,Is Demo\n';
+    const rows = registeredUsers.map(u => 
+      `"${u.id}","${u.name.replace(/"/g, '""')}","${u.email}","${u.role}","${u.level}","${u.registeredAt}","${u.status}","${u.isDemo ? 'Yes' : 'No'}"`
+    ).join('\n');
+
+    const blob = new Blob([headers + rows], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.setAttribute('download', `pharmora_registered_users_${new Date().toISOString().slice(0, 10)}.csv`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
   };
 
   const resetAuthFields = () => {
@@ -775,11 +998,23 @@ export default function App() {
     return () => clearInterval(interval);
   }, []);
 
-  // Drug Comparison State
+  // Drug Information State
+  const [drugSearchQuery, setDrugSearchQuery] = useState('');
+  const [selectedDrugProfile, setSelectedDrugProfile] = useState<DrugProfile | null>(() => {
+    return VERIFIED_DRUG_DATABASE['amoxicillin'] || null;
+  });
+  const [isDrugInfoLoading, setIsDrugInfoLoading] = useState(false);
+  const [drugInfoError, setDrugInfoError] = useState<string | null>(null);
+  const [activeProfileTab, setActiveProfileTab] = useState<'all' | 'overview' | 'therapeutics' | 'kinetics' | 'safety' | 'counseling' | 'revision'>('all');
+  const [searchBrandNotice, setSearchBrandNotice] = useState<string | null>(null);
+
+  // Secondary Drug Comparison (Embedded inside Drug Information)
   const [compareDrugA, setCompareDrugA] = useState('');
   const [compareDrugB, setCompareDrugB] = useState('');
   const [comparisonResult, setComparisonResult] = useState<DrugComparison | null>(null);
   const [isCompareLoading, setIsCompareLoading] = useState(false);
+  const [showSecondaryCompare, setShowSecondaryCompare] = useState(false);
+  const [secondaryDrugQuery, setSecondaryDrugQuery] = useState('');
 
   // Quiz Generator State
   const [quizTopic, setQuizTopic] = useState('Beta Blockers');
@@ -1109,10 +1344,81 @@ Format your entire evaluation response cleanly using standard headings, bullet p
     }
   };
 
-  // Handle Drug Comparison Generate
+  // Handle Drug Information Search
+  const handleSearchDrugInfo = async (e?: React.FormEvent, customQuery?: string) => {
+    if (e) e.preventDefault();
+    const queryToSearch = (customQuery || drugSearchQuery).trim();
+    if (!queryToSearch) return;
+
+    setIsDrugInfoLoading(true);
+    setDrugInfoError(null);
+    setSearchBrandNotice(null);
+    setComparisonResult(null);
+
+    const lowerQuery = queryToSearch.toLowerCase();
+
+    // 1. Check if query matches a brand mapping in local dictionary
+    const brandMatch = classNamesBrandMappings.find(
+      b => b.brandName.toLowerCase() === lowerQuery || lowerQuery.includes(b.brandName.toLowerCase())
+    );
+
+    if (brandMatch) {
+      setSearchBrandNotice(`Brand name "${brandMatch.brandName}" recognized! Displaying primary generic profile for ${brandMatch.genericName} (${brandMatch.drugClass}).`);
+    }
+
+    // 2. Check local verified database for generic name match
+    const targetKey = brandMatch
+      ? brandMatch.genericName.split('/')[0].trim().toLowerCase()
+      : lowerQuery;
+
+    if (VERIFIED_DRUG_DATABASE[targetKey]) {
+      setSelectedDrugProfile({
+        ...VERIFIED_DRUG_DATABASE[targetKey],
+        matchedBrandName: brandMatch ? brandMatch.brandName : undefined
+      });
+      setIsDrugInfoLoading(false);
+      return;
+    }
+
+    // Check partial key match in local database
+    const matchedKey = Object.keys(VERIFIED_DRUG_DATABASE).find(key =>
+      key.includes(lowerQuery) || lowerQuery.includes(key)
+    );
+
+    if (matchedKey && VERIFIED_DRUG_DATABASE[matchedKey]) {
+      setSelectedDrugProfile({
+        ...VERIFIED_DRUG_DATABASE[matchedKey],
+        matchedBrandName: brandMatch ? brandMatch.brandName : undefined
+      });
+      setIsDrugInfoLoading(false);
+      return;
+    }
+
+    // 3. Fallback to API endpoint /api/drug-info for unindexed drugs or AI queries
+    try {
+      const res = await fetch('/api/drug-info', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ query: queryToSearch })
+      });
+
+      if (!res.ok) throw new Error('Failed to retrieve drug profile');
+      const data: DrugProfile = await res.json();
+      setSelectedDrugProfile(data);
+    } catch (err: any) {
+      console.error('Drug info search failed:', err);
+      setDrugInfoError(`Drug information search error: ${err.message || 'Please check spelling or try another medicine name.'}`);
+    } finally {
+      setIsDrugInfoLoading(false);
+    }
+  };
+
+  // Handle Secondary Drug Comparison
   const handleCompareDrugs = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!compareDrugA.trim() || !compareDrugB.trim()) return;
+    const drugA = compareDrugA.trim() || selectedDrugProfile?.genericName || '';
+    const drugB = compareDrugB.trim();
+    if (!drugA || !drugB) return;
 
     setIsCompareLoading(true);
     setComparisonResult(null);
@@ -1121,7 +1427,7 @@ Format your entire evaluation response cleanly using standard headings, bullet p
       const res = await fetch('/api/compare-drugs', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ drugA: compareDrugA, drugB: compareDrugB })
+        body: JSON.stringify({ drugA, drugB })
       });
       if (!res.ok) throw new Error('Failed to generate comparison');
       const data = await res.json();
@@ -1131,6 +1437,65 @@ Format your entire evaluation response cleanly using standard headings, bullet p
     } finally {
       setIsCompareLoading(false);
     }
+  };
+
+  // Study Feature Integration Handlers
+  const handleGenerateMCQsForDrug = async (drugName: string) => {
+    setQuizTopic(`Pharmacology & Therapeutics of ${drugName}`);
+    setActiveTab('quiz');
+    setIsQuizLoading(true);
+    setQuizData(null);
+    setUserAnswers({});
+    setSubmittedAnswers(false);
+    setCurrentFlashcardIndex(0);
+    setIsFlashcardFlipped(false);
+
+    try {
+      const res = await fetch('/api/generate-quiz', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ topic: `Pharmacology & Clinical Therapeutics of ${drugName}`, count: 5 })
+      });
+      if (!res.ok) throw new Error('Quiz generation failed');
+      const data = await res.json();
+      setQuizData(data);
+    } catch (err: any) {
+      alert(`Failed to generate MCQs for ${drugName}: ${err.message}`);
+    } finally {
+      setIsQuizLoading(false);
+    }
+  };
+
+  const handleCreateFlashcardsForDrug = async (drugName: string) => {
+    setQuizTopic(`Flashcards for ${drugName}`);
+    setActiveTab('quiz');
+    setIsQuizLoading(true);
+    setQuizData(null);
+    setUserAnswers({});
+    setSubmittedAnswers(false);
+    setCurrentFlashcardIndex(0);
+    setIsFlashcardFlipped(false);
+
+    try {
+      const res = await fetch('/api/generate-quiz', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ topic: `Key mechanisms, indications, side effects, and counseling points for ${drugName}`, count: 5 })
+      });
+      if (!res.ok) throw new Error('Flashcards generation failed');
+      const data = await res.json();
+      setQuizData(data);
+    } catch (err: any) {
+      alert(`Failed to generate flashcards: ${err.message}`);
+    } finally {
+      setIsQuizLoading(false);
+    }
+  };
+
+  const handleAskPharmoraAboutDrug = (drugName: string) => {
+    setActiveTab('chat');
+    const promptMsg = `Tell me more about ${drugName} including clinical cases, dosing in renal impairment, and high-yield board exam tips.`;
+    handleSendMessage(promptMsg);
   };
 
   // Handle Quiz Generation
@@ -1347,6 +1712,24 @@ Format your entire evaluation response cleanly using standard headings, bullet p
               <span className="font-mono text-slate-700 tracking-tight font-medium">{watClockStr}</span>
             </span>
 
+            {/* Quick Admin Dashboard Access Trigger */}
+            <button
+              onClick={() => {
+                if (user?.email === 'admin@pharmora.edu' || isAdminUnlocked) {
+                  setShowAdminDashboard(true);
+                } else {
+                  setAuthTab('login');
+                  setShowAuthModal(true);
+                  setShowDemoPasscodePrompt(true);
+                }
+              }}
+              title="Hidden Admin Dashboard Registry"
+              className="p-2 rounded-xl text-slate-400 hover:text-teal-600 hover:bg-teal-50/80 transition border border-slate-200/60 hover:border-teal-200 cursor-pointer flex items-center gap-1 text-xs font-semibold"
+            >
+              <ShieldCheck className="w-4 h-4 text-teal-600" />
+              <span className="hidden sm:inline text-[11px] font-bold text-slate-600">Admin</span>
+            </button>
+
             {/* Personalized Login / Signup Button */}
             {user ? (
               <div className="relative group" id="user_profile_header">
@@ -1388,6 +1771,24 @@ Format your entire evaluation response cleanly using standard headings, bullet p
                       Focus Area: {user.role === 'Lead Clinical Instructor' ? 'Clinical Pharmacy & Board Preparation' : 'Therapeutics & Advanced PK'}
                     </p>
                   </div>
+
+                  {/* Hidden Admin Dashboard link in profile dropdown */}
+                  <button
+                    onClick={() => {
+                      setShowProfileMenu(false);
+                      setShowAdminDashboard(true);
+                    }}
+                    className="w-full flex items-center justify-between text-left px-3 py-2 text-xs font-bold text-teal-800 bg-teal-50 hover:bg-teal-100 rounded-xl transition mt-1.5 border border-teal-200 shadow-2xs cursor-pointer"
+                  >
+                    <span className="flex items-center gap-1.5">
+                      <ShieldCheck className="w-3.5 h-3.5 text-teal-600 shrink-0" />
+                      <span>Admin Registry</span>
+                    </span>
+                    <span className="px-1.5 py-0.5 text-[9px] bg-teal-600 text-white rounded-md font-mono font-bold">
+                      {registeredUsers.length}
+                    </span>
+                  </button>
+
                   <button
                     onClick={() => {
                       setShowProfileMenu(false);
@@ -1453,16 +1854,21 @@ Format your entire evaluation response cleanly using standard headings, bullet p
             </button>
 
             <button
-              onClick={() => setActiveTab('compare')}
+              onClick={() => setActiveTab('druginfo')}
               className={`flex items-center space-x-2 px-3 sm:px-4 py-2.5 rounded-lg text-sm font-medium transition cursor-pointer shrink-0 ${
-                activeTab === 'compare'
+                activeTab === 'druginfo'
                   ? 'bg-teal-600 text-white shadow-xs'
                   : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
               }`}
-              id="tab_compare"
+              id="tab_druginfo"
             >
-              <ArrowRightLeft className="w-4 h-4" />
-              <span>Drug Comparison</span>
+              <Pill className="w-4 h-4" />
+              <span className="flex items-center gap-1.5">
+                Drug Information
+                <span className="inline-flex items-center px-1.5 py-0.5 text-[10px] font-bold bg-teal-100 text-teal-900 rounded-full">
+                  Formulary
+                </span>
+              </span>
             </button>
 
             <button
@@ -2752,151 +3158,702 @@ Format your entire evaluation response cleanly using standard headings, bullet p
           </div>
         )}
 
-        {/* TAB 2: DRUG COMPARISON */}
-        {activeTab === 'compare' && (
-          <div className="bg-white rounded-xl border border-slate-200 p-6 shadow-sm" id="comparison_workspace">
-            <div className="max-w-3xl mx-auto text-center mb-8">
-              <h2 className="text-2xl font-bold text-slate-900 tracking-tight">Chemical & Clinical Drug Comparison</h2>
-              <p className="text-slate-500 mt-1">
-                Enter any two drugs to generate a side-by-side comparative chart detailing their classes, mechanisms, clinical uses, and risks.
-              </p>
-            </div>
-
-            <form onSubmit={handleCompareDrugs} className="max-w-2xl mx-auto flex flex-col sm:flex-row items-center gap-4 mb-8">
-              <div className="w-full">
-                <label className="block text-xs font-bold uppercase text-slate-500 mb-1.5">Medicine A</label>
-                <input
-                  type="text"
-                  value={compareDrugA}
-                  onChange={(e) => setCompareDrugA(e.target.value)}
-                  placeholder="e.g. Metformin"
-                  className="w-full bg-white border border-slate-300 rounded-xl px-4 py-2.5 text-sm focus:outline-hidden focus:ring-2 focus:ring-teal-500 shadow-2xs font-semibold placeholder-slate-400"
-                  required
-                />
+        {/* TAB 2: DRUG INFORMATION DIRECTORY & FORMULARY */}
+        {activeTab === 'druginfo' && (
+          <div className="space-y-6" id="drug_info_workspace">
+            {/* Header & Search Bar Card */}
+            <div className="bg-white rounded-2xl border border-slate-200 p-6 sm:p-8 shadow-sm">
+              <div className="max-w-3xl mx-auto text-center mb-6">
+                <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-teal-50 border border-teal-200 text-teal-800 text-xs font-bold mb-3">
+                  <Pill className="w-4 h-4 text-teal-600" />
+                  <span>Clinical Pharmacy Formulary & Drug Directory</span>
+                </div>
+                <h2 className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight">
+                  Comprehensive Drug Information Profile
+                </h2>
+                <p className="text-slate-600 text-sm mt-2 leading-relaxed">
+                  Search any medicine by generic name, brand name, or drug class to receive a 20-point structured clinical profile optimized for pharmacy study and revision.
+                </p>
               </div>
 
-              <div className="p-2 bg-slate-100 rounded-full border border-slate-200 shrink-0 mt-4 sm:mt-0">
-                <ArrowRightLeft className="w-5 h-5 text-slate-500" />
-              </div>
-
-              <div className="w-full">
-                <label className="block text-xs font-bold uppercase text-slate-500 mb-1.5">Medicine B</label>
-                <input
-                  type="text"
-                  value={compareDrugB}
-                  onChange={(e) => setCompareDrugB(e.target.value)}
-                  placeholder="e.g. Glipizide"
-                  className="w-full bg-white border border-slate-300 rounded-xl px-4 py-2.5 text-sm focus:outline-hidden focus:ring-2 focus:ring-teal-500 shadow-2xs font-semibold placeholder-slate-400"
-                  required
-                />
-              </div>
-
-              <button
-                type="submit"
-                disabled={isCompareLoading}
-                className="w-full sm:w-auto self-end bg-teal-600 hover:bg-teal-700 text-white font-semibold text-sm px-6 py-2.5 rounded-xl shadow-md shadow-teal-50 transition cursor-pointer flex items-center justify-center space-x-2"
-              >
-                {isCompareLoading ? (
-                  <>
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                    <span>Analyzing...</span>
-                  </>
-                ) : (
-                  <span>Compare Drugs</span>
-                )}
-              </button>
-            </form>
-
-            {comparisonResult && (
-              <div className="border border-slate-200 rounded-xl overflow-hidden mt-8 shadow-xs" id="comparison_result_panel">
-                <div className="bg-slate-50 p-4 border-b border-slate-200 flex items-center justify-between">
-                  <h3 className="font-bold text-slate-900 text-base flex items-center gap-2">
-                    <ClipboardList className="w-5 h-5 text-teal-600" />
-                    {comparisonResult.title}
-                  </h3>
+              {/* Prominent Search Bar */}
+              <form onSubmit={handleSearchDrugInfo} className="max-w-2xl mx-auto">
+                <div className="relative flex items-center">
+                  <Search className="w-5 h-5 text-slate-400 absolute left-4 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={drugSearchQuery}
+                    onChange={(e) => setDrugSearchQuery(e.target.value)}
+                    placeholder="Search a drug, brand name or drug class... (e.g. Amoxicillin, Augmentin, Paracetamol, Metformin)"
+                    className="w-full bg-slate-50 focus:bg-white border border-slate-300 focus:border-teal-500 rounded-2xl pl-11 pr-32 py-3.5 text-sm font-medium text-slate-900 placeholder-slate-400 shadow-inner focus:outline-none focus:ring-2 focus:ring-teal-500/20 transition"
+                  />
                   <button
-                    onClick={() => copyToClipboard(JSON.stringify(comparisonResult, null, 2))}
-                    className="text-xs bg-white text-slate-700 font-semibold px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 flex items-center space-x-1"
+                    type="submit"
+                    disabled={isDrugInfoLoading}
+                    className="absolute right-2 bg-teal-600 hover:bg-teal-700 text-white font-bold text-xs px-5 py-2.5 rounded-xl shadow-xs transition cursor-pointer flex items-center gap-1.5"
                   >
-                    <Copy className="w-3.5 h-3.5" />
-                    <span>{copiedText ? 'Copied!' : 'Copy Schema'}</span>
+                    {isDrugInfoLoading ? (
+                      <>
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        <span>Searching...</span>
+                      </>
+                    ) : (
+                      <span>Search Profile</span>
+                    )}
                   </button>
                 </div>
+              </form>
 
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left border-collapse min-w-[700px]">
-                    <thead>
-                      <tr className="bg-slate-100 text-xs font-bold text-slate-700 border-b border-slate-200">
-                        <th className="p-4 w-1/5">Clinical Criteria</th>
-                        {comparisonResult.drugs.map((drug, idx) => (
-                          <th key={idx} className="p-4 w-2/5 bg-teal-50/20 text-teal-900 text-sm font-bold">
-                            {drug.name}
-                          </th>
-                        ))}
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-200 text-sm">
-                      <tr>
-                        <td className="p-4 font-semibold text-slate-600 bg-slate-50/50">Drug Class</td>
-                        {comparisonResult.drugs.map((drug, idx) => (
-                          <td key={idx} className="p-4 text-slate-800 font-medium">
-                            <span className="inline-block bg-teal-50 text-teal-800 text-xs font-semibold px-2.5 py-1 rounded-md border border-teal-100">
-                              {drug.drugClass}
-                            </span>
-                          </td>
-                        ))}
-                      </tr>
-                      <tr>
-                        <td className="p-4 font-semibold text-slate-600 bg-slate-50/50">Mechanism of Action</td>
-                        {comparisonResult.drugs.map((drug, idx) => (
-                          <td key={idx} className="p-4 text-slate-700 leading-relaxed">
-                            {drug.mechanism}
-                          </td>
-                        ))}
-                      </tr>
-                      <tr>
-                        <td className="p-4 font-semibold text-slate-600 bg-slate-50/50">Advantages</td>
-                        {comparisonResult.drugs.map((drug, idx) => (
-                          <td key={idx} className="p-4 text-emerald-800 font-medium bg-emerald-50/10">
-                            {drug.advantages}
-                          </td>
-                        ))}
-                      </tr>
-                      <tr>
-                        <td className="p-4 font-semibold text-slate-600 bg-slate-50/50">Disadvantages</td>
-                        {comparisonResult.drugs.map((drug, idx) => (
-                          <td key={idx} className="p-4 text-amber-800 font-medium bg-amber-50/10">
-                            {drug.disadvantages}
-                          </td>
-                        ))}
-                      </tr>
-                      <tr>
-                        <td className="p-4 font-semibold text-slate-600 bg-slate-50/50">Side Effects</td>
-                        {comparisonResult.drugs.map((drug, idx) => (
-                          <td key={idx} className="p-4 text-slate-700">
-                            {drug.sideEffects}
-                          </td>
-                        ))}
-                      </tr>
-                      <tr>
-                        <td className="p-4 font-semibold text-slate-600 bg-slate-50/50">Clinical Use</td>
-                        {comparisonResult.drugs.map((drug, idx) => (
-                          <td key={idx} className="p-4 text-slate-800">
-                            {drug.clinicalUse}
-                          </td>
-                        ))}
-                      </tr>
-                    </tbody>
-                  </table>
+              {/* Quick Search Suggestions */}
+              <div className="max-w-2xl mx-auto mt-4 flex flex-wrap items-center gap-2">
+                <span className="text-xs font-bold text-slate-400 uppercase tracking-wider mr-1">Popular:</span>
+                {POPULAR_SEARCHES.map((item, idx) => (
+                  <button
+                    key={idx}
+                    type="button"
+                    onClick={() => {
+                      setDrugSearchQuery(item.query);
+                      handleSearchDrugInfo(undefined, item.query);
+                    }}
+                    className={`text-xs px-2.5 py-1 rounded-lg font-semibold border transition cursor-pointer ${
+                      item.type === 'brand'
+                        ? 'bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100'
+                        : item.type === 'class'
+                        ? 'bg-blue-50 text-blue-800 border-blue-200 hover:bg-blue-100'
+                        : 'bg-slate-100 text-slate-700 border-slate-200 hover:bg-slate-200'
+                    }`}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+
+              {/* Brand Name Recognition Notice */}
+              {searchBrandNotice && (
+                <div className="max-w-2xl mx-auto mt-4 p-3 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-900 font-semibold flex items-center gap-2">
+                  <Lightbulb className="w-4 h-4 text-amber-600 shrink-0" />
+                  <span>{searchBrandNotice}</span>
+                </div>
+              )}
+            </div>
+
+            {/* Loading State */}
+            {isDrugInfoLoading && (
+              <div className="bg-white rounded-2xl border border-slate-200 p-12 text-center shadow-xs">
+                <Loader2 className="w-10 h-10 text-teal-600 animate-spin mx-auto mb-3" />
+                <h3 className="text-base font-bold text-slate-800">Retrieving Clinical Drug Profile...</h3>
+                <p className="text-xs text-slate-500 mt-1">Analyzing pharmacology, pharmacokinetics, interactions, and clinical pearls.</p>
+              </div>
+            )}
+
+            {/* Error State */}
+            {drugInfoError && !isDrugInfoLoading && (
+              <div className="bg-red-50 border border-red-200 rounded-2xl p-6 text-center text-red-800 shadow-xs">
+                <AlertTriangle className="w-8 h-8 text-red-600 mx-auto mb-2" />
+                <h3 className="text-sm font-bold">{drugInfoError}</h3>
+                <p className="text-xs text-red-600 mt-1">Try selecting one of the popular drugs above or check the spelling.</p>
+              </div>
+            )}
+
+            {/* Ambiguous Search Clarification Card */}
+            {selectedDrugProfile?.isAmbiguous && !isDrugInfoLoading && (
+              <div className="bg-amber-50 border border-amber-200 rounded-2xl p-6 shadow-sm max-w-3xl mx-auto">
+                <div className="flex items-start gap-3">
+                  <HelpCircle className="w-6 h-6 text-amber-600 shrink-0 mt-0.5" />
+                  <div>
+                    <h3 className="text-base font-bold text-amber-950">Clarification Needed for Broad Search</h3>
+                    <p className="text-xs text-amber-800 mt-1 leading-relaxed">
+                      {selectedDrugProfile.clarificationPrompt || 'Your query matched multiple medications or an entire drug class. Please select a specific medication profile:'}
+                    </p>
+                    <div className="mt-4 flex flex-wrap gap-2">
+                      {selectedDrugProfile.ambiguousOptions?.map((opt, idx) => (
+                        <button
+                          key={idx}
+                          type="button"
+                          onClick={() => {
+                            setDrugSearchQuery(opt);
+                            handleSearchDrugInfo(undefined, opt);
+                          }}
+                          className="bg-white hover:bg-amber-100 text-amber-900 border border-amber-300 text-xs font-bold px-3.5 py-2 rounded-xl transition shadow-2xs cursor-pointer flex items-center gap-1.5"
+                        >
+                          <Pill className="w-3.5 h-3.5 text-amber-600" />
+                          <span>{opt}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
                 </div>
               </div>
             )}
 
-            {!comparisonResult && !isCompareLoading && (
-              <div className="text-center py-12 border-2 border-dashed border-slate-200 rounded-xl mt-8">
-                <ArrowRightLeft className="w-12 h-12 text-slate-350 mx-auto mb-3" />
-                <p className="text-slate-500 font-medium">Ready to analyze therapeutic alternatives</p>
-                <p className="text-xs text-slate-400 mt-1">Try Metformin vs Insulin Glargine or Lisinopril vs Losartan</p>
+            {/* MAIN STRUCTURED DRUG PROFILE VIEW */}
+            {selectedDrugProfile && !selectedDrugProfile.isAmbiguous && !isDrugInfoLoading && (
+              <div className="space-y-6">
+                
+                {/* Profile Header & Study Actions Banner */}
+                <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
+                  <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-6 pb-6 border-b border-slate-100">
+                    <div>
+                      <div className="flex flex-wrap items-center gap-2 mb-2">
+                        <span className="bg-teal-100 text-teal-900 text-xs font-extrabold px-3 py-1 rounded-lg uppercase tracking-wider">
+                          Generic Drug Profile
+                        </span>
+                        {selectedDrugProfile.matchedBrandName && (
+                          <span className="bg-amber-100 text-amber-900 text-xs font-bold px-2.5 py-1 rounded-lg">
+                            Matched Brand: {selectedDrugProfile.matchedBrandName}
+                          </span>
+                        )}
+                        <span className="bg-slate-100 text-slate-700 text-xs font-medium px-2.5 py-1 rounded-lg">
+                          Formulary Ref: {selectedDrugProfile.id}
+                        </span>
+                      </div>
+                      <h1 className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight">
+                        {selectedDrugProfile.genericName}
+                      </h1>
+                      <div className="mt-2 flex flex-wrap items-center gap-y-1 gap-x-4 text-xs font-semibold text-slate-600">
+                        <span><strong className="text-slate-900">Drug Class:</strong> {selectedDrugProfile.drugClass}</span>
+                        <span>•</span>
+                        <span><strong className="text-slate-900">Therapeutic Class:</strong> {selectedDrugProfile.therapeuticClass}</span>
+                      </div>
+                    </div>
+
+                    {/* Integrated Study Action Buttons */}
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => handleGenerateMCQsForDrug(selectedDrugProfile.genericName)}
+                        className="bg-teal-600 hover:bg-teal-700 text-white font-bold text-xs px-3.5 py-2.5 rounded-xl shadow-2xs transition cursor-pointer flex items-center gap-1.5"
+                        title="Generate quiz MCQs specific to this medicine"
+                      >
+                        <Layers className="w-3.5 h-3.5" />
+                        <span>Generate MCQs</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => handleCreateFlashcardsForDrug(selectedDrugProfile.genericName)}
+                        className="bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs px-3.5 py-2.5 rounded-xl shadow-2xs transition cursor-pointer flex items-center gap-1.5"
+                        title="Generate flashcards specific to this medicine"
+                      >
+                        <BookMarked className="w-3.5 h-3.5" />
+                        <span>Create Flashcards</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => handleAskPharmoraAboutDrug(selectedDrugProfile.genericName)}
+                        className="bg-slate-800 hover:bg-slate-900 text-white font-bold text-xs px-3.5 py-2.5 rounded-xl shadow-2xs transition cursor-pointer flex items-center gap-1.5"
+                        title="Ask Pharmora AI detailed questions about this drug"
+                      >
+                        <MessageSquare className="w-3.5 h-3.5 text-teal-400" />
+                        <span>Ask Pharmora</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowSecondaryCompare(!showSecondaryCompare);
+                          setCompareDrugA(selectedDrugProfile.genericName);
+                        }}
+                        className="bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 font-bold text-xs px-3.5 py-2.5 rounded-xl transition cursor-pointer flex items-center gap-1.5"
+                      >
+                        <ArrowRightLeft className="w-3.5 h-3.5 text-amber-700" />
+                        <span>Compare with another drug</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Educational Safety Disclaimer */}
+                  <div className="mt-4 bg-slate-50 border border-slate-200 rounded-xl p-3 text-xs text-slate-600 flex items-start gap-2.5">
+                    <ShieldAlert className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                    <p className="leading-relaxed">
+                      <strong>Educational Reference Disclaimer:</strong> This structured profile is provided for pharmacy student study, academic reference, and exam preparation. It does not replace official prescribing information, institutional formularies, or clinical judgment. Verify with official guidelines (e.g. Lexicomp, BNF, USP) for clinical decisions.
+                    </p>
+                  </div>
+
+                  {/* Quick Filter Sub-Tabs for Profile Scanning */}
+                  <div className="mt-6 flex items-center gap-1.5 overflow-x-auto scrollbar-none pb-1 border-b border-slate-100">
+                    <span className="text-[10px] font-bold uppercase text-slate-400 mr-2 shrink-0">Filter View:</span>
+                    {[
+                      { id: 'all', label: 'All 20 Sections' },
+                      { id: 'overview', label: '📌 Class & Mechanism' },
+                      { id: 'therapeutics', label: '💊 Uses & Dosing' },
+                      { id: 'kinetics', label: '🧪 Pharmacokinetics' },
+                      { id: 'safety', label: '⚠️ Adverse Effects & Safety' },
+                      { id: 'counseling', label: '💡 Counseling & Pearls' },
+                      { id: 'revision', label: '⚡ Quick Revision' }
+                    ].map(tab => (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => setActiveProfileTab(tab.id as any)}
+                        className={`text-xs font-bold px-3 py-1.5 rounded-lg whitespace-nowrap transition cursor-pointer ${
+                          activeProfileTab === tab.id
+                            ? 'bg-teal-600 text-white shadow-2xs'
+                            : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                        }`}
+                      >
+                        {tab.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* SECONDARY DRUG COMPARISON PANEL (If toggled) */}
+                {showSecondaryCompare && (
+                  <div className="bg-white rounded-2xl border-2 border-amber-300 p-6 shadow-md transition animate-fadeIn">
+                    <div className="flex items-center justify-between mb-4">
+                      <div className="flex items-center gap-2">
+                        <ArrowRightLeft className="w-5 h-5 text-amber-600" />
+                        <h3 className="text-base font-bold text-slate-900">
+                          Compare {selectedDrugProfile.genericName} with Another Medication
+                        </h3>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setShowSecondaryCompare(false)}
+                        className="text-xs text-slate-400 hover:text-slate-600 font-bold"
+                      >
+                        Close Comparison
+                      </button>
+                    </div>
+
+                    <form onSubmit={handleCompareDrugs} className="flex flex-col sm:flex-row items-center gap-3">
+                      <div className="w-full sm:w-1/2">
+                        <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">Drug A (Current)</label>
+                        <input
+                          type="text"
+                          value={selectedDrugProfile.genericName}
+                          disabled
+                          className="w-full bg-slate-100 border border-slate-300 rounded-xl px-3.5 py-2 text-xs font-bold text-slate-700"
+                        />
+                      </div>
+                      <div className="w-full sm:w-1/2">
+                        <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">Drug B (Compare Against)</label>
+                        <input
+                          type="text"
+                          value={compareDrugB}
+                          onChange={(e) => setCompareDrugB(e.target.value)}
+                          placeholder="e.g. Azithromycin, Losartan, Insulin Glargine"
+                          className="w-full bg-white border border-slate-300 rounded-xl px-3.5 py-2 text-xs font-semibold focus:ring-2 focus:ring-amber-500/20 focus:border-amber-500 outline-none"
+                          required
+                        />
+                      </div>
+                      <button
+                        type="submit"
+                        disabled={isCompareLoading}
+                        className="w-full sm:w-auto self-end bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs px-5 py-2 rounded-xl transition cursor-pointer flex items-center justify-center gap-1.5 shrink-0"
+                      >
+                        {isCompareLoading ? (
+                          <>
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            <span>Comparing...</span>
+                          </>
+                        ) : (
+                          <span>Generate Side-by-Side</span>
+                        )}
+                      </button>
+                    </form>
+
+                    {/* Comparison Result Table */}
+                    {comparisonResult && (
+                      <div className="border border-slate-200 rounded-xl overflow-hidden mt-6 shadow-2xs">
+                        <div className="bg-slate-50 p-3.5 border-b border-slate-200 flex items-center justify-between">
+                          <h4 className="font-bold text-slate-900 text-xs sm:text-sm flex items-center gap-2">
+                            <ClipboardList className="w-4 h-4 text-amber-600" />
+                            {comparisonResult.title}
+                          </h4>
+                          <button
+                            type="button"
+                            onClick={() => copyToClipboard(JSON.stringify(comparisonResult, null, 2))}
+                            className="text-[11px] bg-white text-slate-700 font-semibold px-2.5 py-1 rounded-md border border-slate-200 hover:bg-slate-50 flex items-center space-x-1"
+                          >
+                            <Copy className="w-3 h-3" />
+                            <span>{copiedText ? 'Copied!' : 'Copy'}</span>
+                          </button>
+                        </div>
+                        <div className="overflow-x-auto">
+                          <table className="w-full text-left border-collapse min-w-[600px] text-xs">
+                            <thead>
+                              <tr className="bg-slate-100 font-bold text-slate-700 border-b border-slate-200">
+                                <th className="p-3 w-1/4">Criterion</th>
+                                {comparisonResult.drugs.map((d, i) => (
+                                  <th key={i} className="p-3 w-3/8 bg-amber-50/50 text-amber-950 font-bold">
+                                    {d.name}
+                                  </th>
+                                ))}
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-200">
+                              <tr>
+                                <td className="p-3 font-semibold bg-slate-50 text-slate-600">Drug Class</td>
+                                {comparisonResult.drugs.map((d, i) => (
+                                  <td key={i} className="p-3 font-medium text-slate-800">{d.drugClass}</td>
+                                ))}
+                              </tr>
+                              <tr>
+                                <td className="p-3 font-semibold bg-slate-50 text-slate-600">Mechanism</td>
+                                {comparisonResult.drugs.map((d, i) => (
+                                  <td key={i} className="p-3 text-slate-700 leading-relaxed">{d.mechanism}</td>
+                                ))}
+                              </tr>
+                              <tr>
+                                <td className="p-3 font-semibold bg-slate-50 text-slate-600">Advantages</td>
+                                {comparisonResult.drugs.map((d, i) => (
+                                  <td key={i} className="p-3 text-emerald-800 bg-emerald-50/20 font-medium">{d.advantages}</td>
+                                ))}
+                              </tr>
+                              <tr>
+                                <td className="p-3 font-semibold bg-slate-50 text-slate-600">Disadvantages</td>
+                                {comparisonResult.drugs.map((d, i) => (
+                                  <td key={i} className="p-3 text-amber-900 bg-amber-50/20 font-medium">{d.disadvantages}</td>
+                                ))}
+                              </tr>
+                              <tr>
+                                <td className="p-3 font-semibold bg-slate-50 text-slate-600">Side Effects</td>
+                                {comparisonResult.drugs.map((d, i) => (
+                                  <td key={i} className="p-3 text-slate-700">{d.sideEffects}</td>
+                                ))}
+                              </tr>
+                              <tr>
+                                <td className="p-3 font-semibold bg-slate-50 text-slate-600">Clinical Uses</td>
+                                {comparisonResult.drugs.map((d, i) => (
+                                  <td key={i} className="p-3 text-slate-800 font-medium">{d.clinicalUse}</td>
+                                ))}
+                              </tr>
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* 20 STRUCTURED CLINICAL PROFILE SECTIONS */}
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+
+                  {/* 1. OVERVIEW & MECHANISM CARD */}
+                  {(activeProfileTab === 'all' || activeProfileTab === 'overview') && (
+                    <div className="md:col-span-2 bg-white rounded-2xl border border-slate-200 p-6 shadow-2xs space-y-4">
+                      <div className="flex items-center gap-2 border-b border-slate-100 pb-3">
+                        <Activity className="w-5 h-5 text-teal-600" />
+                        <h3 className="text-base font-bold text-slate-900">1-5. Nomenclature, Class & Mechanism of Action</h3>
+                      </div>
+
+                      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                        <div className="bg-slate-50 border border-slate-200 p-4 rounded-xl">
+                          <span className="text-[10px] font-bold uppercase text-slate-400 tracking-wider block mb-1">1. Generic Name</span>
+                          <p className="text-sm font-black text-slate-900">{selectedDrugProfile.genericName}</p>
+                        </div>
+
+                        <div className="bg-slate-50 border border-slate-200 p-4 rounded-xl">
+                          <span className="text-[10px] font-bold uppercase text-slate-400 tracking-wider block mb-1">2. Common Brand Name(s)</span>
+                          <div className="flex flex-wrap gap-1 mt-1">
+                            {selectedDrugProfile.brandNames.map((b, i) => (
+                              <span key={i} className="bg-white text-slate-800 text-xs font-semibold px-2 py-0.5 rounded border border-slate-200">
+                                {b}
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+
+                        <div className="bg-slate-50 border border-slate-200 p-4 rounded-xl">
+                          <span className="text-[10px] font-bold uppercase text-slate-400 tracking-wider block mb-1">3 & 4. Drug & Therapeutic Class</span>
+                          <p className="text-xs font-bold text-teal-800">{selectedDrugProfile.drugClass}</p>
+                          <p className="text-[11px] text-slate-500 mt-0.5">{selectedDrugProfile.therapeuticClass}</p>
+                        </div>
+                      </div>
+
+                      <div className="bg-teal-50/50 border border-teal-200 p-4 rounded-xl">
+                        <span className="text-[10px] font-bold uppercase text-teal-800 tracking-wider block mb-1">5. Mechanism of Action (Biochemical Pathways)</span>
+                        <p className="text-xs sm:text-sm text-slate-800 leading-relaxed font-medium">
+                          {selectedDrugProfile.mechanismOfAction}
+                        </p>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* 2. INDICATIONS & DOSAGE FORMS CARD */}
+                  {(activeProfileTab === 'all' || activeProfileTab === 'therapeutics') && (
+                    <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-2xs space-y-4">
+                      <div className="flex items-center gap-2 border-b border-slate-100 pb-3">
+                        <CheckCircle className="w-5 h-5 text-emerald-600" />
+                        <h3 className="text-base font-bold text-slate-900">6-8. Indications & Administration</h3>
+                      </div>
+
+                      <div>
+                        <span className="text-[10px] font-bold uppercase text-slate-400 tracking-wider block mb-2">6. Clinical Indications / Uses</span>
+                        <ul className="space-y-1.5 text-xs text-slate-700">
+                          {selectedDrugProfile.indications.map((ind, i) => (
+                            <li key={i} className="flex items-start gap-2 bg-slate-50 p-2 rounded-lg border border-slate-100">
+                              <span className="text-emerald-600 font-bold shrink-0">✓</span>
+                              <span>{ind}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
+                        <div>
+                          <span className="text-[10px] font-bold uppercase text-slate-400 tracking-wider block mb-1.5">7. Available Dosage Forms</span>
+                          <div className="flex flex-wrap gap-1">
+                            {selectedDrugProfile.dosageForms.map((df, i) => (
+                              <span key={i} className="bg-slate-100 text-slate-700 text-[11px] font-medium px-2 py-1 rounded-md">
+                                {df}
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+
+                        <div>
+                          <span className="text-[10px] font-bold uppercase text-slate-400 tracking-wider block mb-1.5">8. Routes of Administration</span>
+                          <div className="flex flex-wrap gap-1">
+                            {selectedDrugProfile.routesOfAdministration.map((route, i) => (
+                              <span key={i} className="bg-teal-50 text-teal-800 text-[11px] font-bold px-2 py-1 rounded-md border border-teal-200">
+                                {route}
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* 3. PHARMACOKINETICS CARD */}
+                  {(activeProfileTab === 'all' || activeProfileTab === 'kinetics') && (
+                    <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-2xs space-y-4">
+                      <div className="flex items-center gap-2 border-b border-slate-100 pb-3">
+                        <Clock className="w-5 h-5 text-indigo-600" />
+                        <h3 className="text-base font-bold text-slate-900">15. Pharmacokinetics (ADME & Half-Life)</h3>
+                      </div>
+
+                      <div className="divide-y divide-slate-100 text-xs">
+                        <div className="py-2 flex flex-col sm:flex-row sm:items-center justify-between gap-1">
+                          <span className="font-bold text-slate-600 w-28 shrink-0">Absorption:</span>
+                          <span className="text-slate-800 font-medium leading-relaxed">{selectedDrugProfile.pharmacokinetics.absorption}</span>
+                        </div>
+                        <div className="py-2 flex flex-col sm:flex-row sm:items-center justify-between gap-1">
+                          <span className="font-bold text-slate-600 w-28 shrink-0">Distribution:</span>
+                          <span className="text-slate-800 font-medium leading-relaxed">{selectedDrugProfile.pharmacokinetics.distribution}</span>
+                        </div>
+                        <div className="py-2 flex flex-col sm:flex-row sm:items-center justify-between gap-1">
+                          <span className="font-bold text-slate-600 w-28 shrink-0">Metabolism:</span>
+                          <span className="text-slate-800 font-medium leading-relaxed">{selectedDrugProfile.pharmacokinetics.metabolism}</span>
+                        </div>
+                        <div className="py-2 flex flex-col sm:flex-row sm:items-center justify-between gap-1">
+                          <span className="font-bold text-slate-600 w-28 shrink-0">Excretion:</span>
+                          <span className="text-slate-800 font-medium leading-relaxed">{selectedDrugProfile.pharmacokinetics.excretion}</span>
+                        </div>
+                        <div className="py-2.5 bg-indigo-50/50 px-2 rounded-lg mt-1 flex flex-col sm:flex-row sm:items-center justify-between gap-1 border border-indigo-100">
+                          <span className="font-black text-indigo-900 w-28 shrink-0">Half-Life (t½):</span>
+                          <span className="text-indigo-950 font-bold">{selectedDrugProfile.pharmacokinetics.halfLife}</span>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* 4. ADVERSE EFFECTS (COMMON VS SERIOUS) CARD */}
+                  {(activeProfileTab === 'all' || activeProfileTab === 'safety') && (
+                    <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-2xs space-y-4">
+                      <div className="flex items-center gap-2 border-b border-slate-100 pb-3">
+                        <AlertTriangle className="w-5 h-5 text-amber-600" />
+                        <h3 className="text-base font-bold text-slate-900">9-10. Adverse Effects (Common vs. Serious)</h3>
+                      </div>
+
+                      <div className="space-y-3">
+                        {/* Common Side Effects */}
+                        <div className="bg-amber-50/40 border border-amber-200/80 p-3.5 rounded-xl">
+                          <span className="text-[10px] font-bold uppercase text-amber-900 tracking-wider block mb-1.5">
+                            9. Common Adverse Effects (Frequent / Mild)
+                          </span>
+                          <ul className="list-disc list-inside space-y-1 text-xs text-slate-800">
+                            {selectedDrugProfile.commonAdverseEffects.map((ae, i) => (
+                              <li key={i}>{ae}</li>
+                            ))}
+                          </ul>
+                        </div>
+
+                        {/* Serious Side Effects */}
+                        <div className="bg-red-50 border border-red-200 p-3.5 rounded-xl">
+                          <span className="text-[10px] font-bold uppercase text-red-900 tracking-wider block mb-1.5 flex items-center gap-1">
+                            <ShieldAlert className="w-3.5 h-3.5 text-red-600" />
+                            10. Serious & Severe Adverse Effects (Organ Hazards / Toxicities)
+                          </span>
+                          <ul className="list-disc list-inside space-y-1 text-xs text-red-950 font-semibold">
+                            {selectedDrugProfile.seriousAdverseEffects.map((se, i) => (
+                              <li key={i}>{se}</li>
+                            ))}
+                          </ul>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* 5. CONTRAINDICATIONS & PRECAUTIONS CARD */}
+                  {(activeProfileTab === 'all' || activeProfileTab === 'safety') && (
+                    <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-2xs space-y-4">
+                      <div className="flex items-center gap-2 border-b border-slate-100 pb-3">
+                        <ShieldAlert className="w-5 h-5 text-red-600" />
+                        <h3 className="text-base font-bold text-slate-900">11-12. Contraindications & Warnings</h3>
+                      </div>
+
+                      <div className="space-y-3">
+                        <div>
+                          <span className="text-[10px] font-bold uppercase text-red-700 tracking-wider block mb-1.5">11. Absolute & Relative Contraindications</span>
+                          <ul className="space-y-1.5 text-xs text-slate-800">
+                            {selectedDrugProfile.contraindications.map((ci, i) => (
+                              <li key={i} className="flex items-start gap-2 bg-red-50/50 p-2 rounded-lg border border-red-100">
+                                <span className="text-red-600 font-black shrink-0">⛔</span>
+                                <span>{ci}</span>
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+
+                        <div>
+                          <span className="text-[10px] font-bold uppercase text-amber-800 tracking-wider block mb-1.5">12. Precautions & Important Warnings</span>
+                          <ul className="space-y-1.5 text-xs text-slate-800">
+                            {selectedDrugProfile.precautionsAndWarnings.map((pw, i) => (
+                              <li key={i} className="flex items-start gap-2 bg-amber-50/50 p-2 rounded-lg border border-amber-100">
+                                <span className="text-amber-600 font-bold shrink-0">⚠️</span>
+                                <span>{pw}</span>
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* 6. INTERACTIONS CARD */}
+                  {(activeProfileTab === 'all' || activeProfileTab === 'counseling') && (
+                    <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-2xs space-y-4">
+                      <div className="flex items-center gap-2 border-b border-slate-100 pb-3">
+                        <ArrowRightLeft className="w-5 h-5 text-blue-600" />
+                        <h3 className="text-base font-bold text-slate-900">13-14. Interactions & Monitoring</h3>
+                      </div>
+
+                      <div className="space-y-3">
+                        <div>
+                          <span className="text-[10px] font-bold uppercase text-slate-400 tracking-wider block mb-1.5">13. Key Drug-Drug Interactions</span>
+                          <ul className="space-y-1.5 text-xs text-slate-800">
+                            {selectedDrugProfile.drugInteractions.map((di, i) => (
+                              <li key={i} className="bg-slate-50 p-2 rounded-lg border border-slate-200 leading-relaxed">
+                                {di}
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+
+                        <div>
+                          <span className="text-[10px] font-bold uppercase text-slate-400 tracking-wider block mb-1">14. Drug-Food Interactions</span>
+                          <p className="text-xs text-slate-700 bg-blue-50/50 border border-blue-100 p-2.5 rounded-lg">
+                            {selectedDrugProfile.foodInteractions.join(' ')}
+                          </p>
+                        </div>
+
+                        <div>
+                          <span className="text-[10px] font-bold uppercase text-slate-400 tracking-wider block mb-1.5">16. Monitoring Parameters</span>
+                          <div className="flex flex-wrap gap-1">
+                            {selectedDrugProfile.monitoringParameters.map((mp, i) => (
+                              <span key={i} className="bg-slate-100 text-slate-800 text-xs font-semibold px-2.5 py-1 rounded-md">
+                                📊 {mp}
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* 7. COUNSELING & STORAGE CARD */}
+                  {(activeProfileTab === 'all' || activeProfileTab === 'counseling') && (
+                    <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-2xs space-y-4">
+                      <div className="flex items-center gap-2 border-b border-slate-100 pb-3">
+                        <BookOpen className="w-5 h-5 text-emerald-600" />
+                        <h3 className="text-base font-bold text-slate-900">17-18. Patient Counseling & Storage</h3>
+                      </div>
+
+                      <div>
+                        <span className="text-[10px] font-bold uppercase text-slate-400 tracking-wider block mb-2">17. Patient Counseling Points</span>
+                        <ol className="space-y-2 text-xs text-slate-800">
+                          {selectedDrugProfile.patientCounselingPoints.map((pc, i) => (
+                            <li key={i} className="flex items-start gap-2 bg-emerald-50/30 p-2.5 rounded-xl border border-emerald-100">
+                              <span className="w-5 h-5 rounded-full bg-emerald-600 text-white font-bold text-[10px] flex items-center justify-center shrink-0">
+                                {i + 1}
+                              </span>
+                              <span className="leading-relaxed">{pc}</span>
+                            </li>
+                          ))}
+                        </ol>
+                      </div>
+
+                      <div className="pt-2">
+                        <span className="text-[10px] font-bold uppercase text-slate-400 tracking-wider block mb-1">18. Storage & Handling Information</span>
+                        <p className="text-xs text-slate-700 bg-slate-50 border border-slate-200 p-2.5 rounded-lg">
+                          📦 {selectedDrugProfile.storageInformation}
+                        </p>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* 8. HIGH-YIELD CLINICAL PEARLS & QUICK REVISION SUMMARY (FULL WIDTH) */}
+                  {(activeProfileTab === 'all' || activeProfileTab === 'revision') && (
+                    <div className="md:col-span-2 bg-gradient-to-br from-slate-900 to-slate-950 text-white rounded-2xl p-6 sm:p-8 shadow-md space-y-6">
+                      <div className="flex items-center justify-between border-b border-slate-800 pb-4">
+                        <div className="flex items-center gap-2">
+                          <Sparkles className="w-6 h-6 text-amber-400" />
+                          <h3 className="text-lg font-black tracking-tight text-white">19-20. Clinical Pearls & Quick Revision Summary</h3>
+                        </div>
+                        <span className="text-xs bg-amber-400/20 text-amber-300 font-bold px-3 py-1 rounded-full border border-amber-400/30">
+                          High-Yield Exam Prep
+                        </span>
+                      </div>
+
+                      {/* 19. Clinical Pearls */}
+                      <div>
+                        <span className="text-xs font-bold uppercase text-amber-400 tracking-wider block mb-3">19. Important Pharmacy & Clinical Pearls</span>
+                        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                          {selectedDrugProfile.clinicalPearls.map((pearl, i) => (
+                            <div key={i} className="bg-slate-800/80 border border-slate-700 p-3.5 rounded-xl text-xs text-slate-200 leading-relaxed">
+                              {pearl}
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+
+                      {/* 20. Quick Revision Summary */}
+                      <div className="bg-teal-950/60 border border-teal-500/40 p-5 rounded-2xl">
+                        <span className="text-xs font-black uppercase text-teal-300 tracking-wider block mb-2">20. Quick Revision Summary</span>
+                        <p className="text-sm text-slate-100 leading-relaxed font-medium">
+                          {selectedDrugProfile.quickRevisionSummary}
+                        </p>
+                      </div>
+
+                      {/* Bottom Quick Study Action Bar */}
+                      <div className="pt-2 flex flex-wrap items-center justify-between gap-3 border-t border-slate-800">
+                        <span className="text-xs text-slate-400">Ready to test your knowledge on {selectedDrugProfile.genericName}?</span>
+                        <div className="flex flex-wrap gap-2">
+                          <button
+                            type="button"
+                            onClick={() => handleGenerateMCQsForDrug(selectedDrugProfile.genericName)}
+                            className="bg-teal-500 hover:bg-teal-400 text-slate-950 font-extrabold text-xs px-4 py-2 rounded-xl transition cursor-pointer"
+                          >
+                            Quiz Me on {selectedDrugProfile.genericName}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleCreateFlashcardsForDrug(selectedDrugProfile.genericName)}
+                            className="bg-slate-800 hover:bg-slate-700 text-white font-bold text-xs px-4 py-2 rounded-xl border border-slate-700 transition cursor-pointer"
+                          >
+                            Flashcards
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                </div>
               </div>
             )}
           </div>
@@ -4672,58 +5629,487 @@ Format your entire evaluation response cleanly using standard headings, bullet p
                 <span>{authTab === 'login' ? 'Sign In' : 'Create Account'}</span>
               </button>
 
-              {/* Demo Account Quick Links */}
+              {/* Demo Account Quick Links - Restrict to Admin only */}
               {authTab === 'login' && (
                 <div className="pt-3 border-t border-slate-100 text-center space-y-2">
-                  <p className="text-[10px] text-slate-400 uppercase tracking-wider font-bold">Or Sign In instantly with Demo Profiles</p>
-                  <div className="flex flex-col gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setAuthEmail('student@pharmora.edu');
-                        setAuthPassword('student2026');
-                        setAuthRole('Pharmacy Student');
-                        setAuthLevel('Final Year (Level 500)');
-                        setTimeout(() => {
-                          const mockForm = document.getElementById('auth_modal_card')?.querySelector('form') as HTMLFormElement;
-                          if (mockForm) {
-                            mockForm.dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }));
-                          }
-                        }, 50);
-                      }}
-                      className="text-[11px] font-bold text-slate-700 bg-slate-50 hover:bg-slate-100 border border-slate-200 py-1.5 px-3 rounded-lg flex items-center justify-between transition cursor-pointer"
-                    >
-                      <span className="flex items-center gap-1.5">
-                        <span className="w-1.5 h-1.5 bg-teal-500 rounded-full"></span>
-                        Amina Bello (Student)
-                      </span>
-                      <span className="text-[9px] text-slate-400 font-mono">student@pharmora.edu</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setAuthEmail('admin@pharmora.edu');
-                        setAuthPassword('pharmora2026');
-                        setAuthRole('Lead Clinical Instructor');
-                        setAuthLevel('Faculty Advisor');
-                        setTimeout(() => {
-                          const mockForm = document.getElementById('auth_modal_card')?.querySelector('form') as HTMLFormElement;
-                          if (mockForm) {
-                            mockForm.dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }));
-                          }
-                        }, 50);
-                      }}
-                      className="text-[11px] font-bold text-slate-700 bg-slate-50 hover:bg-slate-100 border border-slate-200 py-1.5 px-3 rounded-lg flex items-center justify-between transition cursor-pointer"
-                    >
-                      <span className="flex items-center gap-1.5">
-                        <span className="w-1.5 h-1.5 bg-teal-500 rounded-full"></span>
-                        Dr. Abdul Rahman (Faculty)
-                      </span>
-                      <span className="text-[9px] text-slate-400 font-mono">admin@pharmora.edu</span>
-                    </button>
-                  </div>
+                  {isAdminUnlocked || authEmail.trim().toLowerCase() === 'admin@pharmora.edu' ? (
+                    <div className="bg-teal-50/80 border border-teal-200/90 rounded-xl p-3 text-left space-y-2 animate-in fade-in zoom-in-95 duration-150">
+                      <div className="flex items-center justify-between">
+                        <span className="flex items-center gap-1.5 text-[10px] font-bold text-teal-800 uppercase tracking-wider">
+                          <ShieldCheck className="w-3.5 h-3.5 text-teal-600" />
+                          Admin Demo Profiles Unlocked
+                        </span>
+                        <span className="text-[9px] bg-teal-600 text-white font-mono px-1.5 py-0.5 rounded font-bold">ADMIN</span>
+                      </div>
+                      <p className="text-[10px] text-slate-500">Quick-switch into demo test profiles as administrator:</p>
+                      <div className="flex flex-col gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAuthEmail('admin@pharmora.edu');
+                            setAuthPassword('Turaabpharmora2026');
+                            setAuthRole('Lead Clinical Instructor');
+                            setAuthLevel('Faculty Advisor');
+                            setTimeout(() => {
+                              const mockForm = document.getElementById('auth_modal_card')?.querySelector('form') as HTMLFormElement;
+                              if (mockForm) {
+                                mockForm.dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }));
+                              }
+                            }, 50);
+                          }}
+                          className="text-[11px] font-bold text-slate-800 bg-white hover:bg-teal-100/60 border border-teal-200 py-1.5 px-3 rounded-lg flex items-center justify-between transition cursor-pointer shadow-3xs"
+                        >
+                          <span className="flex items-center gap-1.5">
+                            <span className="w-2 h-2 bg-teal-600 rounded-full animate-pulse"></span>
+                            Dr. Abdul Rahman (Faculty Admin)
+                          </span>
+                          <span className="text-[9px] text-teal-700 font-mono font-semibold">admin@pharmora.edu</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAuthEmail('student@pharmora.edu');
+                            setAuthPassword('student2026');
+                            setAuthRole('Pharmacy Student');
+                            setAuthLevel('Final Year (Level 500)');
+                            setTimeout(() => {
+                              const mockForm = document.getElementById('auth_modal_card')?.querySelector('form') as HTMLFormElement;
+                              if (mockForm) {
+                                mockForm.dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }));
+                              }
+                            }, 50);
+                          }}
+                          className="text-[11px] font-bold text-slate-800 bg-white hover:bg-teal-100/60 border border-teal-200 py-1.5 px-3 rounded-lg flex items-center justify-between transition cursor-pointer shadow-3xs"
+                        >
+                          <span className="flex items-center gap-1.5">
+                            <span className="w-2 h-2 bg-teal-500 rounded-full"></span>
+                            Amina Bello (Student Demo)
+                          </span>
+                          <span className="text-[9px] text-slate-500 font-mono">student@pharmora.edu</span>
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="space-y-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowDemoPasscodePrompt(prev => !prev);
+                          setPasscodeError(null);
+                        }}
+                        className="text-[11px] font-bold text-slate-600 hover:text-teal-700 bg-slate-50 hover:bg-teal-50/60 border border-slate-200 hover:border-teal-200 px-3 py-1.5 rounded-xl transition cursor-pointer inline-flex items-center gap-1.5"
+                      >
+                        <Lock className="w-3 h-3 text-slate-400" />
+                        <span>Admin Access / Unlock Demo Profiles</span>
+                      </button>
+
+                      {showDemoPasscodePrompt && (
+                        <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl text-left space-y-2 animate-in fade-in duration-150">
+                          <p className="text-[10px] font-bold text-slate-700">Enter Admin Passcode to view Demo Profiles:</p>
+                          {passcodeError && (
+                            <p className="text-[10px] text-red-600 font-semibold bg-red-50 p-1.5 rounded border border-red-100">{passcodeError}</p>
+                          )}
+                          <div className="flex gap-2">
+                            <input
+                              type="password"
+                              value={adminPasscode}
+                              onChange={(e) => setAdminPasscode(e.target.value)}
+                              placeholder="Enter Admin Passkey"
+                              className="flex-1 bg-white border border-slate-250 rounded-lg px-2.5 py-1.5 text-xs font-mono focus:outline-hidden focus:ring-1 focus:ring-teal-500"
+                            />
+                            <button
+                              type="button"
+                              onClick={handleVerifyAdminPasscode}
+                              className="bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold px-3 py-1.5 rounded-lg transition cursor-pointer"
+                            >
+                              Unlock
+                            </button>
+                          </div>
+                          <p className="text-[9px] text-slate-400 italic">Passcode is restricted to lead clinical instructors & platform admins.</p>
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
               )}
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: HIDDEN ADMIN DASHBOARD - REGISTERED USERS REGISTRY */}
+      {showAdminDashboard && (
+        <div className="fixed inset-0 z-50 overflow-y-auto flex items-center justify-center bg-slate-900/80 p-3 sm:p-5 backdrop-blur-xs" id="admin_dashboard_backdrop">
+          <div className="bg-white rounded-2xl max-w-5xl w-full border border-slate-200 shadow-2xl flex flex-col max-h-[92vh] overflow-hidden animate-in fade-in zoom-in-95 duration-150" id="admin_dashboard_card">
+            
+            {/* Header */}
+            <div className="px-6 py-4 border-b border-slate-200 bg-gradient-to-r from-slate-900 via-teal-950 to-slate-900 text-white flex items-center justify-between shrink-0">
+              <div className="flex items-center space-x-3">
+                <div className="p-2 bg-teal-500/20 rounded-xl border border-teal-500/30 text-teal-300">
+                  <ShieldCheck className="w-5 h-5 text-teal-400" />
+                </div>
+                <div>
+                  <div className="flex items-center gap-2">
+                    <h3 className="font-bold text-white text-base sm:text-lg tracking-tight">
+                      Pharmora Admin Portal
+                    </h3>
+                    <span className="px-2 py-0.5 text-[10px] font-mono font-bold bg-teal-500/30 text-teal-200 rounded-full border border-teal-400/30">
+                      HIDDEN REGISTRY
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-300 mt-0.5">
+                    Live user registration database & student management console
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleExportUsersCSV}
+                  className="hidden sm:flex items-center gap-1.5 bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold px-3 py-1.5 rounded-lg transition shadow-xs cursor-pointer"
+                >
+                  <FileSpreadsheet className="w-3.5 h-3.5" />
+                  <span>Export CSV</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowAddUserModal(true)}
+                  className="flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold px-3 py-1.5 rounded-lg transition shadow-xs cursor-pointer"
+                >
+                  <UserPlus className="w-3.5 h-3.5" />
+                  <span>Add User</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowAdminDashboard(false)}
+                  className="text-slate-400 hover:text-white text-xl font-bold p-1 transition cursor-pointer ml-2"
+                >
+                  &times;
+                </button>
+              </div>
+            </div>
+
+            {/* Dashboard Content Body */}
+            <div className="p-6 overflow-y-auto space-y-6 flex-1 bg-slate-50/60">
+              
+              {/* Stat Cards Row */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-2xs">
+                  <div className="flex items-center justify-between text-slate-500">
+                    <span className="text-[11px] font-bold uppercase tracking-wider">Total Users</span>
+                    <Users className="w-4 h-4 text-teal-600" />
+                  </div>
+                  <p className="text-2xl font-extrabold text-slate-900 mt-1">{registeredUsers.length}</p>
+                  <p className="text-[10px] text-teal-600 font-medium mt-0.5">Active platform registrations</p>
+                </div>
+
+                <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-2xs">
+                  <div className="flex items-center justify-between text-slate-500">
+                    <span className="text-[11px] font-bold uppercase tracking-wider">Pharmacy Students</span>
+                    <GraduationCap className="w-4 h-4 text-emerald-600" />
+                  </div>
+                  <p className="text-2xl font-extrabold text-slate-900 mt-1">
+                    {registeredUsers.filter(u => u.role.toLowerCase().includes('student')).length}
+                  </p>
+                  <p className="text-[10px] text-emerald-600 font-medium mt-0.5">Undergraduate & PharmD</p>
+                </div>
+
+                <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-2xs">
+                  <div className="flex items-center justify-between text-slate-500">
+                    <span className="text-[11px] font-bold uppercase tracking-wider">Faculty & Admin</span>
+                    <Stethoscope className="w-4 h-4 text-indigo-600" />
+                  </div>
+                  <p className="text-2xl font-extrabold text-slate-900 mt-1">
+                    {registeredUsers.filter(u => u.role.toLowerCase().includes('instructor') || u.role.toLowerCase().includes('faculty') || u.role.toLowerCase().includes('pharmacist')).length}
+                  </p>
+                  <p className="text-[10px] text-indigo-600 font-medium mt-0.5">Clinical Preceptors & Staff</p>
+                </div>
+
+                <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-2xs">
+                  <div className="flex items-center justify-between text-slate-500">
+                    <span className="text-[11px] font-bold uppercase tracking-wider">Status</span>
+                    <Activity className="w-4 h-4 text-amber-500" />
+                  </div>
+                  <p className="text-2xl font-extrabold text-slate-900 mt-1">
+                    {registeredUsers.filter(u => u.status === 'Active').length} Active
+                  </p>
+                  <p className="text-[10px] text-slate-500 font-medium mt-0.5">
+                    {registeredUsers.filter(u => u.status === 'Suspended').length} Suspended
+                  </p>
+                </div>
+              </div>
+
+              {/* Filters & Search Toolbar */}
+              <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-2xs flex flex-col sm:flex-row gap-3 items-center justify-between">
+                <div className="relative flex-1 w-full">
+                  <span className="absolute inset-y-0 left-0 flex items-center pl-3 text-slate-400">
+                    <Search className="w-4 h-4" />
+                  </span>
+                  <input
+                    type="text"
+                    value={adminUserSearch}
+                    onChange={(e) => setAdminUserSearch(e.target.value)}
+                    placeholder="Search registered users by name or email..."
+                    className="w-full bg-slate-50 border border-slate-250 rounded-xl pl-9 pr-3 py-2 text-xs focus:outline-hidden focus:ring-2 focus:ring-teal-500 font-medium"
+                  />
+                </div>
+
+                <div className="flex items-center gap-2 w-full sm:w-auto">
+                  <div className="flex items-center gap-1.5 text-xs text-slate-500 font-semibold shrink-0">
+                    <Filter className="w-3.5 h-3.5 text-slate-400" />
+                    <span>Role:</span>
+                  </div>
+                  <select
+                    value={adminRoleFilter}
+                    onChange={(e) => setAdminRoleFilter(e.target.value)}
+                    className="bg-slate-50 border border-slate-250 rounded-xl px-3 py-2 text-xs font-semibold text-slate-700 focus:outline-hidden focus:ring-2 focus:ring-teal-500 w-full sm:w-auto"
+                  >
+                    <option value="ALL">All Roles</option>
+                    <option value="Pharmacy Student">Pharmacy Student</option>
+                    <option value="Clinical Pharmacist">Clinical Pharmacist</option>
+                    <option value="Faculty Advisor">Faculty Advisor / Instructor</option>
+                    <option value="Research Scholar">Research Scholar</option>
+                  </select>
+                </div>
+              </div>
+
+              {/* Registered Users Table */}
+              <div className="bg-white rounded-xl border border-slate-200 shadow-2xs overflow-hidden">
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr className="bg-slate-50/90 border-b border-slate-200 text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+                        <th className="py-3 px-4">User Details</th>
+                        <th className="py-3 px-4">Email Address</th>
+                        <th className="py-3 px-4">Role & Level</th>
+                        <th className="py-3 px-4">Registration Date</th>
+                        <th className="py-3 px-4">Status</th>
+                        <th className="py-3 px-4 text-right">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-150 text-xs">
+                      {registeredUsers
+                        .filter(u => {
+                          const matchesSearch = u.name.toLowerCase().includes(adminUserSearch.toLowerCase()) || u.email.toLowerCase().includes(adminUserSearch.toLowerCase());
+                          const matchesRole = adminRoleFilter === 'ALL' || u.role === adminRoleFilter;
+                          return matchesSearch && matchesRole;
+                        })
+                        .map((registeredUser) => (
+                          <tr key={registeredUser.id} className="hover:bg-teal-50/30 transition">
+                            <td className="py-3 px-4">
+                              <div className="flex items-center gap-2.5">
+                                <div className="w-8 h-8 rounded-full bg-gradient-to-br from-teal-500 to-emerald-600 text-white flex items-center justify-center font-bold text-xs shrink-0 shadow-2xs">
+                                  {registeredUser.name.substring(0, 2).toUpperCase()}
+                                </div>
+                                <div>
+                                  <p className="font-bold text-slate-900 flex items-center gap-1.5">
+                                    {registeredUser.name}
+                                    {registeredUser.isDemo && (
+                                      <span className="px-1.5 py-0.2 text-[9px] bg-teal-100 text-teal-800 font-mono rounded font-bold">DEMO</span>
+                                    )}
+                                  </p>
+                                  <span className="text-[10px] text-slate-400 font-mono">ID: {registeredUser.id}</span>
+                                </div>
+                              </div>
+                            </td>
+
+                            <td className="py-3 px-4 font-mono text-slate-700 text-[11px]">
+                              {registeredUser.email}
+                            </td>
+
+                            <td className="py-3 px-4">
+                              <p className="font-semibold text-slate-800">{registeredUser.role}</p>
+                              <p className="text-[10px] text-slate-500">{registeredUser.level}</p>
+                            </td>
+
+                            <td className="py-3 px-4 text-slate-600 text-[11px]">
+                              {new Date(registeredUser.registeredAt).toLocaleDateString('en-US', {
+                                month: 'short',
+                                day: 'numeric',
+                                year: 'numeric',
+                                hour: '2-digit',
+                                minute: '2-digit'
+                              })}
+                            </td>
+
+                            <td className="py-3 px-4">
+                              <span
+                                className={`inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-bold rounded-full border ${
+                                  registeredUser.status === 'Active'
+                                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                    : 'bg-red-50 text-red-700 border-red-200'
+                                }`}
+                              >
+                                <span className={`w-1.5 h-1.5 rounded-full ${registeredUser.status === 'Active' ? 'bg-emerald-500' : 'bg-red-500'}`}></span>
+                                {registeredUser.status}
+                              </span>
+                            </td>
+
+                            <td className="py-3 px-4 text-right">
+                              <div className="flex items-center justify-end gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => handleToggleUserStatus(registeredUser.id)}
+                                  title={registeredUser.status === 'Active' ? 'Suspend User' : 'Activate User'}
+                                  className={`px-2 py-1 text-[10px] font-bold rounded-lg border transition cursor-pointer ${
+                                    registeredUser.status === 'Active'
+                                      ? 'bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100'
+                                      : 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100'
+                                  }`}
+                                >
+                                  {registeredUser.status === 'Active' ? 'Suspend' : 'Activate'}
+                                </button>
+
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteRegisteredUser(registeredUser.id)}
+                                  title="Delete User"
+                                  className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition border border-transparent hover:border-red-200 cursor-pointer"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+            </div>
+
+            {/* Modal Footer */}
+            <div className="px-6 py-3 border-t border-slate-200 bg-slate-50 flex items-center justify-between text-xs text-slate-500 shrink-0">
+              <span className="font-medium">
+                Showing {registeredUsers.length} total registered accounts in system storage.
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowAdminDashboard(false)}
+                className="px-4 py-2 bg-slate-800 hover:bg-slate-900 text-white font-bold rounded-xl transition shadow-2xs cursor-pointer"
+              >
+                Close Admin Portal
+              </button>
+            </div>
+
+          </div>
+        </div>
+      )}
+
+      {/* SUB-MODAL: MANUALLY ADD USER IN ADMIN DASHBOARD */}
+      {showAddUserModal && (
+        <div className="fixed inset-0 z-50 overflow-y-auto flex items-center justify-center bg-slate-900/70 p-4 backdrop-blur-xs" id="add_user_modal_backdrop">
+          <div className="bg-white rounded-2xl max-w-md w-full border border-slate-200 shadow-2xl flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-150" id="add_user_modal_card">
+            <div className="px-5 py-4 border-b border-slate-100 bg-slate-50 flex items-center justify-between">
+              <div className="flex items-center space-x-2">
+                <div className="p-1.5 bg-teal-600 rounded-lg text-white">
+                  <UserPlus className="w-4 h-4" />
+                </div>
+                <h3 className="font-bold text-slate-900 text-sm sm:text-base">
+                  Provision User Record
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowAddUserModal(false)}
+                className="text-slate-400 hover:text-slate-600 text-lg font-bold cursor-pointer"
+              >
+                &times;
+              </button>
+            </div>
+
+            <form onSubmit={handleAddUserManually} className="p-5 space-y-4">
+              <div>
+                <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">
+                  Full Name *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={newUserName}
+                  onChange={(e) => setNewUserName(e.target.value)}
+                  placeholder="e.g. Dr. Sarah Jenkins"
+                  className="w-full bg-white border border-slate-250 rounded-xl px-3 py-2 text-xs focus:outline-hidden focus:ring-2 focus:ring-teal-500 font-semibold"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">
+                  Email Address *
+                </label>
+                <input
+                  type="email"
+                  required
+                  value={newUserEmail}
+                  onChange={(e) => setNewUserEmail(e.target.value)}
+                  placeholder="e.g. s.jenkins@pharmora.edu"
+                  className="w-full bg-white border border-slate-250 rounded-xl px-3 py-2 text-xs focus:outline-hidden focus:ring-2 focus:ring-teal-500 font-mono"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">
+                    Role / Focus
+                  </label>
+                  <select
+                    value={newUserRole}
+                    onChange={(e) => setNewUserRole(e.target.value)}
+                    className="w-full bg-white border border-slate-250 rounded-xl px-2.5 py-2 text-xs font-semibold text-slate-700"
+                  >
+                    <option value="Pharmacy Student">Pharmacy Student</option>
+                    <option value="Clinical Pharmacist">Clinical Pharmacist</option>
+                    <option value="Faculty Advisor">Faculty Advisor</option>
+                    <option value="Research Scholar">Research Scholar</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">
+                    Status
+                  </label>
+                  <select
+                    value={newUserStatus}
+                    onChange={(e) => setNewUserStatus(e.target.value as any)}
+                    className="w-full bg-white border border-slate-250 rounded-xl px-2.5 py-2 text-xs font-semibold text-slate-700"
+                  >
+                    <option value="Active">Active</option>
+                    <option value="Suspended">Suspended</option>
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">
+                  Academic Level
+                </label>
+                <input
+                  type="text"
+                  value={newUserLevel}
+                  onChange={(e) => setNewUserLevel(e.target.value)}
+                  placeholder="e.g. Level 500"
+                  className="w-full bg-white border border-slate-250 rounded-xl px-3 py-2 text-xs font-semibold"
+                />
+              </div>
+
+              <div className="pt-2 flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowAddUserModal(false)}
+                  className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold rounded-xl shadow-xs cursor-pointer"
+                >
+                  Save User Record
+                </button>
+              </div>
             </form>
           </div>
         </div>

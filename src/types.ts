@@ -58,3 +58,54 @@ export interface DrugComparison {
   title: string;
   drugs: ComparedDrug[];
 }
+
+export interface PharmacokineticsInfo {
+  absorption: string;
+  distribution: string;
+  metabolism: string;
+  excretion: string;
+  halfLife: string;
+}
+
+export interface DrugProfile {
+  id: string;
+  genericName: string;
+  brandNames: string[];
+  drugClass: string;
+  therapeuticClass: string;
+  mechanismOfAction: string;
+  indications: string[];
+  dosageForms: string[];
+  routesOfAdministration: string[];
+  commonAdverseEffects: string[];
+  seriousAdverseEffects: string[];
+  contraindications: string[];
+  precautionsAndWarnings: string[];
+  drugInteractions: string[];
+  foodInteractions: string[];
+  pharmacokinetics: PharmacokineticsInfo;
+  monitoringParameters: string[];
+  patientCounselingPoints: string[];
+  storageInformation: string;
+  clinicalPearls: string[];
+  quickRevisionSummary: string;
+
+  // Architectural metadata for Database Expansion
+  isAmbiguous?: boolean;
+  ambiguousOptions?: string[];
+  clarificationPrompt?: string;
+  matchedBrandName?: string;
+  sourceAuthority?: string;
+  lastUpdated?: string;
+}
+
+export interface RegisteredUser {
+  id: string;
+  name: string;
+  email: string;
+  role: string;
+  level: string;
+  registeredAt: string;
+  status: 'Active' | 'Suspended' | 'Pending Review';
+  isDemo?: boolean;
+}
