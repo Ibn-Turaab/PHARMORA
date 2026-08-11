@@ -464,7 +464,7 @@ ${hexDump}
 `;
 }
 
-// API endpoint for parsing PDFs, PowerPoints, and Word documents to text
+// API endpoint for parsing PDFs, PowerPoints, Word documents, images, and files to text
 app.post('/api/parse-document', async (req, res) => {
   let tempFilePath = '';
   try {
@@ -507,6 +507,68 @@ app.post('/api/parse-document', async (req, res) => {
         parsedText = generateBinaryStudyProfile(fileName, buffer);
       }
     }
+
+    // Perform AI Translation, Cleansing, and Markdown Formatting Pass via Gemini
+    if (process.env.GEMINI_API_KEY) {
+      try {
+        const ai = getAI();
+        const isImage = ['png', 'jpg', 'jpeg', 'webp', 'gif'].includes(fileExt);
+        const isPdf = fileExt === 'pdf';
+
+        const translatePrompt = `You are Pharmora's AI Medical Document Translator and Reader Formatter.
+TASK: Convert and translate the contents of this document ("${fileName}") into a clean, comprehensive, highly readable Markdown text format in fluent, professional English.
+
+RULES:
+1. TRANSLATION: If the document contains non-English text (e.g. French, Spanish, Arabic, German, Chinese, Latin notes, etc.), translate it into clear, fluent English while preserving exact drug names and clinical terminology.
+2. CLEANSE: Remove page numbers, header/footer repetition, OCR noise, broken line breaks, XML/HTML tags, or raw binary artifacts.
+3. STRUCTURE: Format into logical Markdown sections:
+   - ## Document Overview & Summary
+   - ## Core Medical & Therapeutics Concepts
+   - ## Detailed Lecture / Guidelines Content
+   - ## High-Yield Clinical Takeaways
+4. READABILITY: Use bullet points, bold key terms, tables for drug/dosing comparisons, and clear spacing so it is effortless to read and review.
+5. Do NOT include meta-commentary. Output ONLY the refined, translated, human-readable study document text.`;
+
+        let contentsPayload: any[] = [];
+
+        if ((isImage || isPdf) && cleanBase64) {
+          const mimeType = isPdf ? 'application/pdf' : `image/${fileExt === 'jpg' ? 'jpeg' : fileExt}`;
+          contentsPayload = [
+            {
+              inlineData: {
+                data: cleanBase64,
+                mimeType: mimeType
+              }
+            },
+            translatePrompt
+          ];
+          if (parsedText && parsedText.trim() && !parsedText.includes('BINARY INGESTION')) {
+            contentsPayload.push(`\n\nExtracted Text Reference:\n${parsedText.slice(0, 15000)}`);
+          }
+        } else {
+          const textToProcess = parsedText && parsedText.trim() ? parsedText : (isBufferTextLike(buffer) ? buffer.toString('utf8') : '');
+          if (textToProcess) {
+            contentsPayload = [
+              translatePrompt,
+              `Document Content:\n${textToProcess.slice(0, 30000)}`
+            ];
+          }
+        }
+
+        if (contentsPayload.length > 0) {
+          console.log(`[Document Ingest] AI translation and formatting pass for ${fileName}...`);
+          const aiResponse = await generateContentWithFallback(ai, {
+            contents: contentsPayload
+          });
+
+          if (aiResponse && aiResponse.text && aiResponse.text.trim()) {
+            parsedText = aiResponse.text.trim();
+          }
+        }
+      } catch (aiErr) {
+        console.warn(`[Document Ingest] AI translation pass skipped or failed for ${fileName}:`, aiErr);
+      }
+    }
     
     res.json({ text: parsedText || '' });
   } catch (error: any) {
@@ -521,6 +583,38 @@ app.post('/api/parse-document', async (req, res) => {
         console.warn(`[Document Ingest] Failed to delete temp file ${tempFilePath}:`, err);
       }
     }
+  }
+});
+
+// API endpoint to translate/re-format any note or document content on demand
+app.post('/api/translate-document', async (req, res) => {
+  try {
+    const { text, targetLanguage = 'English' } = req.body;
+    if (!text || !text.trim()) {
+      return res.status(400).json({ error: 'Document content is required' });
+    }
+
+    const ai = getAI();
+    const prompt = `You are Pharmora's AI Medical Document Translator and Reader Formatter.
+Convert and translate the following document note content into a clean, comprehensive, highly readable text format in ${targetLanguage}.
+
+Instructions:
+1. TRANSLATION: Translate all non-${targetLanguage} text into fluent, professional ${targetLanguage} while preserving accurate medical and pharmaceutical terminology.
+2. FORMATTING: Re-organize choppy text, broken lines, or raw notes into clean Markdown with clear headings (##, ###), bullet points, bold key terms, and clinical callout boxes.
+3. HIGH-YIELD SUMMARY: Ensure a 'High-Yield Clinical Takeaways' section is included at the end.
+4. Output ONLY the translated, human-readable study document text.
+
+Document Content:
+${text.slice(0, 30000)}`;
+
+    const response = await generateContentWithFallback(ai, {
+      contents: prompt
+    });
+
+    res.json({ text: response.text });
+  } catch (error: any) {
+    console.error('Error in /api/translate-document:', error);
+    res.status(500).json({ error: error.message || 'Failed to translate document' });
   }
 });
 

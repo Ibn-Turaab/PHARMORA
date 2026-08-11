@@ -1,0 +1,18 @@
+<resources>
+    <string name="app_name">Pharmacy Study Buddy</string>
+    <string name="app_tagline">AI-Powered Pharmacy Platform &amp; Clinical Decision Support</string>
+    
+    <!-- Navigation -->
+    <string name="nav_study_chat">Study Chat</string>
+    <string name="nav_revision_hub">Revision Hub</string>
+    <string name="nav_calculator">Calculators</string>
+    <string name="nav_drug_comparison">Drug Matrix</string>
+    <string name="nav_doc_reader">Document Reader</string>
+    
+    <!-- Offline & Network -->
+    <string name="network_offline_warning">You are currently offline. Local revision notes and clinical calculators remain fully accessible.</string>
+    <string name="network_retry">Retry Connection</string>
+    
+    <!-- Errors -->
+    <string name="error_ai_request">Failed to reach Pharmacy AI engine. Please check internet connection or retry.</string>
+</resources>

@@ -1,0 +1,13 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="128dp"
+    android:height="128dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Pharmacy Mortar & Pestle + Cross Vector Icon -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M4.5,10.5C4.5,14.64 7.86,18 12,18C16.14,18 19.5,14.64 19.5,10.5H4.5ZM12,20C7.03,20 3,15.97 3,11V9.5H21V11C21,15.97 16.97,20 12,20Z"/>
+    <path
+        android:fillColor="#14B8A6"
+        android:pathData="M11,4H13V8H11V4ZM9,6H15V8H9V6Z"/>
+</vector>

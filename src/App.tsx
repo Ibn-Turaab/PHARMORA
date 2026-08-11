@@ -56,7 +56,9 @@ import {
   LogIn,
   LogOut,
   Lock,
-  Mail
+  Mail,
+  Languages,
+  Globe
 } from 'lucide-react';
 import { Message, MCQQuestion, QuizData, Flashcard, ClinicalCase, DrugComparison, ComparedDrug, LabValue } from './types';
 import { 
@@ -439,6 +441,7 @@ export default function App() {
     return saved ? JSON.parse(saved) : null;
   });
   const [showAuthModal, setShowAuthModal] = useState(false);
+  const [showProfileMenu, setShowProfileMenu] = useState(false);
   const [authTab, setAuthTab] = useState<'login' | 'signup'>('login');
   const [authName, setAuthName] = useState('');
   const [authEmail, setAuthEmail] = useState('');
@@ -457,17 +460,33 @@ export default function App() {
   
   // Chat State
   const [messages, setMessages] = useState<Message[]>(() => {
-    const saved = localStorage.getItem('pharmora_user');
-    const parsed = saved ? JSON.parse(saved) : null;
+    const savedChat = localStorage.getItem('pharmora_study_chat_messages');
+    if (savedChat) {
+      try {
+        const parsedChat = JSON.parse(savedChat);
+        if (Array.isArray(parsedChat) && parsedChat.length > 0) {
+          return parsedChat;
+        }
+      } catch (e) {
+        console.error('Failed to parse saved study chat messages:', e);
+      }
+    }
+    const savedUser = localStorage.getItem('pharmora_user');
+    const parsedUser = savedUser ? JSON.parse(savedUser) : null;
     return [
       {
         id: 'welcome',
         role: 'assistant',
-        content: parsed ? `Welcome to **Pharmora**, **${parsed.name}**! 🎓\n\nYou are logged in as **${parsed.role}** (${parsed.level}). I have personalized your revision schedules, study logs, and clinical calculation worksheets.\n\nI am your comprehensive AI pharmacy platform, clinical decision support assistant, and study partner. Whether you are preparing for exams, clerkships, or clinical practice, I can help you:\n\n- **Explain complex clinical cases & pharmaceutical sciences**\n- **Formulate therapeutic alternatives** with drug comparisons\n- **Practice OSCE stations** and viva/oral exams\n- **Solve advanced clinical calculations**\n- **Summarize lectures & textbooks**\n\nHow can I help you excel in pharmacy today?` : "Welcome to **Pharmora**! 🎓\n\nI am your comprehensive AI pharmacy platform, clinical decision support assistant, and study partner. Whether you are preparing for exams, clerkships, or clinical practice, I can help you:\n\n- **Explain complex clinical cases & pharmaceutical sciences**\n- **Formulate therapeutic alternatives** with drug comparisons\n- **Practice OSCE stations** and viva/oral exams\n- **Solve advanced clinical calculations**\n- **Summarize lectures & textbooks**\n\nHow can I help you excel in pharmacy today?",
+        content: getWelcomeMessage(parsedUser),
         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
       }
     ];
   });
+
+  // Sync study chat messages with localStorage
+  useEffect(() => {
+    localStorage.setItem('pharmora_study_chat_messages', JSON.stringify(messages));
+  }, [messages]);
 
   // Effect to sync chat greeting when user state changes
   useEffect(() => {
@@ -508,6 +527,8 @@ export default function App() {
   const [isDragging, setIsDragging] = useState(false);
   const [isParsingDoc, setIsParsingDoc] = useState(false);
   const [parsingError, setParsingError] = useState<string | null>(null);
+  const [isTranslatingDoc, setIsTranslatingDoc] = useState(false);
+  const [targetTranslationLang, setTargetTranslationLang] = useState('English');
 
   // States for Customizable Drug Charts & Mnemonics
   const [drugChartsList, setDrugChartsList] = useState<DrugClassification[]>(() => {
@@ -977,64 +998,48 @@ Format your entire evaluation response cleanly using standard headings, bullet p
     const guessedTopic = file.name.replace(/\.[^/.]+$/, "").replace(/[_-]/g, " ");
     setNewDocTopic(guessedTopic);
     setParsingError(null);
-    
-    const extension = file.name.split('.').pop()?.toLowerCase();
-    
-    if (extension === 'txt' || extension === 'md') {
-      const reader = new FileReader();
-      reader.onload = (event) => {
-        const text = event.target?.result as string || '';
-        setNewDocContent(text);
-      };
-      reader.onerror = () => {
-        setParsingError("Error reading plain text file.");
-      };
-      reader.readAsText(file);
-    } else {
-      // PDF, PPTX, DOCX or other binary document file - process via server-side officeparser
-      setIsParsingDoc(true);
-      
-      const reader = new FileReader();
-      reader.onload = async (event) => {
-        try {
-          const base64Data = event.target?.result as string;
-          if (!base64Data) {
-            throw new Error("Could not convert file to readable binary data.");
-          }
-          
-          const response = await fetch('/api/parse-document', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              fileName: file.name,
-              base64Data: base64Data
-            })
-          });
-          
-          if (!response.ok) {
-            const errorData = await response.json().catch(() => ({}));
-            throw new Error(errorData.error || `Server failed to parse document (${response.status})`);
-          }
-          
-          const result = await response.json();
-          if (result.text && result.text.trim()) {
-            setNewDocContent(result.text);
-          } else {
-            setNewDocContent(`[Empty Content or Image-Only Document]\n\nFile Name: ${file.name}`);
-          }
-        } catch (err: any) {
-          console.error("Error parsing document on server:", err);
-          setParsingError(err.message || "An unexpected error occurred while parsing this document.");
-        } finally {
-          setIsParsingDoc(false);
+    setIsParsingDoc(true);
+
+    const reader = new FileReader();
+    reader.onload = async (event) => {
+      try {
+        const base64Data = event.target?.result as string;
+        if (!base64Data) {
+          throw new Error("Could not convert file to readable binary data.");
         }
-      };
-      reader.onerror = () => {
-        setParsingError("Error loading file into memory.");
+
+        const response = await fetch('/api/parse-document', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            fileName: file.name,
+            base64Data: base64Data
+          })
+        });
+
+        if (!response.ok) {
+          const errorData = await response.json().catch(() => ({}));
+          throw new Error(errorData.error || `Server failed to parse document (${response.status})`);
+        }
+
+        const result = await response.json();
+        if (result.text && result.text.trim()) {
+          setNewDocContent(result.text);
+        } else {
+          setNewDocContent(`[Empty Content or Unreadable Document]\n\nFile Name: ${file.name}`);
+        }
+      } catch (err: any) {
+        console.error("Error parsing document on server:", err);
+        setParsingError(err.message || "An unexpected error occurred while parsing this document.");
+      } finally {
         setIsParsingDoc(false);
-      };
-      reader.readAsDataURL(file);
-    }
+      }
+    };
+    reader.onerror = () => {
+      setParsingError("Error loading file into memory.");
+      setIsParsingDoc(false);
+    };
+    reader.readAsDataURL(file);
   };
 
   const handleAddDocSubmit = (e: React.FormEvent) => {
@@ -1066,6 +1071,42 @@ Format your entire evaluation response cleanly using standard headings, bullet p
     setNewDocTopic('');
     setNewDocLecturer('');
     setNewDocContent('');
+  };
+
+  // Handle Translate & Format Document in Revision Hub
+  const handleTranslateDocument = async (langOverride?: string) => {
+    if (!selectedRevisionNote) return;
+    const selectedLang = langOverride || targetTranslationLang;
+    setIsTranslatingDoc(true);
+    try {
+      const response = await fetch('/api/translate-document', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          text: selectedRevisionNote.content,
+          targetLanguage: selectedLang
+        })
+      });
+
+      if (!response.ok) {
+        const errorData = await response.json().catch(() => ({}));
+        throw new Error(errorData.error || 'Failed to translate document content');
+      }
+
+      const data = await response.json();
+      if (data.text) {
+        const updatedNote: RevisionNote = {
+          ...selectedRevisionNote,
+          content: data.text
+        };
+        setSelectedRevisionNote(updatedNote);
+        setRevisionNotesList(prev => prev.map(note => note.id === updatedNote.id ? updatedNote : note));
+      }
+    } catch (err: any) {
+      alert(`Translation failed: ${err.message || 'An error occurred'}`);
+    } finally {
+      setIsTranslatingDoc(false);
+    }
   };
 
   // Handle Drug Comparison Generate
@@ -1255,47 +1296,32 @@ Format your entire evaluation response cleanly using standard headings, bullet p
       <header className="sticky top-0 z-40 bg-white border-b border-slate-200 shadow-xs" id="app_header">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3 flex items-center justify-between">
           <div className="flex items-center space-x-3">
-            <div className="relative p-2.5 bg-gradient-to-tr from-teal-600 via-teal-500 to-emerald-500 rounded-2xl text-white shadow-lg shadow-teal-100 flex items-center justify-center overflow-hidden border border-teal-400/20" id="brand_icon_wrapper">
-              {/* Decorative premium radial shine */}
-              <span className="absolute inset-0 bg-[radial-gradient(circle_at_20%_20%,rgba(255,255,255,0.35),transparent_70%)]"></span>
-              {/* Refined high-fidelity molecular & pharmaceutical logo */}
-              <svg className="w-6 h-6 relative z-10 filter drop-shadow-sm" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2050/svg">
-                {/* Molecular Hexagon Background Frame */}
-                <path d="M12 2L20.66 7V17L12 22L3.34 17V7L12 2Z" stroke="rgba(255, 255, 255, 0.25)" strokeWidth="1.5" strokeLinejoin="round" />
-                {/* Outer molecular bonds/nodes */}
-                <circle cx="12" cy="2" r="1.5" fill="#a7f3d0" />
-                <circle cx="20.66" cy="7" r="1.5" fill="#a7f3d0" />
-                <circle cx="20.66" cy="17" r="1.5" fill="#a7f3d0" />
-                <circle cx="12" cy="22" r="1.5" fill="#a7f3d0" />
-                <circle cx="3.34" cy="17" r="1.5" fill="#a7f3d0" />
-                <circle cx="3.34" cy="7" r="1.5" fill="#a7f3d0" />
-                
-                {/* Premium Stylized Pill Capsule in Center */}
-                <g transform="rotate(45 12 12)">
-                  <rect x="9.5" y="5" width="5" height="14" rx="2.5" fill="none" stroke="white" strokeWidth="2" />
-                  <path d="M9.5 12H14.5" stroke="white" strokeWidth="1.5" strokeDasharray="1 1" />
-                  <rect x="9.5" y="12" width="5" height="7" rx="2.5" fill="white" fillOpacity="0.3" />
-                </g>
-
-                {/* Sparkling Cross Emblem inside the Hex */}
-                <path d="M12 7.5V16.5M7.5 12H16.5" stroke="white" strokeWidth="1.8" strokeLinecap="round" opacity="0.85" />
-                
-                {/* Pulse/Heartbeat line tracing through the molecule */}
-                <path d="M5.5 13H8L9.5 9.5L11.5 15.5L13 11L14 13H18.5" stroke="#34d399" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-              </svg>
+            <div className="relative p-1 bg-gradient-to-tr from-teal-600 via-teal-500 to-emerald-500 rounded-2xl text-white shadow-lg shadow-teal-100 flex items-center justify-center overflow-hidden border border-teal-400/20 shrink-0" id="brand_icon_wrapper">
+              <img 
+                src="/app-icon.png" 
+                alt="Pharmacy Logo" 
+                className="w-9 h-9 object-cover rounded-xl relative z-10" 
+                onError={(e) => {
+                  (e.target as HTMLImageElement).src = "https://user22326.na.imgto.link/public/20260809/img-20260808-172130.avif";
+                }}
+              />
               {/* Glowing active node indicating clinical AI status */}
-              <span className="absolute top-1 right-1 flex h-2 w-2">
+              <span className="absolute top-1 right-1 flex h-2 w-2 z-20">
                 <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-300 opacity-80"></span>
                 <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-400 border border-white"></span>
               </span>
             </div>
-            <div>
-              <h1 className="text-xl font-bold text-slate-900 tracking-tight flex items-center gap-2">
-                Pharmora
+            <div className="flex items-center">
+              <h1 className="text-xl font-bold text-slate-900 tracking-tight flex items-center">
+                <img 
+                  src="/wordmark.png" 
+                  alt="Pharmora" 
+                  className="h-8 sm:h-9 w-auto object-contain max-w-[210px] sm:max-w-[240px] rounded-lg overflow-hidden shadow-xs border border-slate-200/90 contrast-[1.55] brightness-[0.88] drop-shadow-[0_1px_2px_rgba(15,23,42,0.25)] drop-shadow-[0_0_0.75px_rgba(15,23,42,0.6)]" 
+                  onError={(e) => {
+                    (e.target as HTMLImageElement).src = "https://user22326.na.imgto.link/public/20260809/img-20260808-172156.avif";
+                  }}
+                />
               </h1>
-              <p className="text-[11px] text-slate-500 tracking-wide">
-                {user ? `Personalized for ${user.name}` : 'Clinical study & decision platform'}
-              </p>
             </div>
           </div>
           
@@ -1312,7 +1338,7 @@ Format your entire evaluation response cleanly using standard headings, bullet p
               <span>Analyze Lecture Notes</span>
             </button>
 
-            <span className="text-xs text-slate-600 bg-slate-50/95 hover:bg-white px-3.5 py-1.5 rounded-full border border-slate-200 shadow-3xs flex items-center gap-2.5 font-medium transition duration-200">
+            <span className="hidden md:flex text-xs text-slate-600 bg-slate-50/95 hover:bg-white px-3.5 py-1.5 rounded-full border border-slate-200 shadow-3xs items-center gap-2.5 font-medium transition duration-200">
               <span className="relative flex h-2 w-2">
                 <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-teal-400 opacity-75"></span>
                 <span className="relative inline-flex rounded-full h-2 w-2 bg-teal-500"></span>
@@ -1324,7 +1350,10 @@ Format your entire evaluation response cleanly using standard headings, bullet p
             {/* Personalized Login / Signup Button */}
             {user ? (
               <div className="relative group" id="user_profile_header">
-                <div className="flex items-center gap-2 bg-teal-50/60 border border-teal-100/80 hover:border-teal-300 px-2 py-1.5 rounded-xl transition cursor-pointer shadow-3xs">
+                <div 
+                  onClick={() => setShowProfileMenu(prev => !prev)}
+                  className="flex items-center gap-2 bg-teal-50/60 border border-teal-100/80 hover:border-teal-300 px-2 py-1.5 rounded-xl transition cursor-pointer shadow-3xs group select-none"
+                >
                   <div className="w-7 h-7 rounded-full bg-gradient-to-br from-teal-500 to-emerald-600 text-white flex items-center justify-center font-bold text-xs shadow-inner uppercase">
                     {user.name.substring(0, 2)}
                   </div>
@@ -1332,29 +1361,39 @@ Format your entire evaluation response cleanly using standard headings, bullet p
                     <p className="text-[11px] font-bold text-slate-800 leading-none truncate">{user.name}</p>
                     <p className="text-[9px] text-teal-600 font-medium leading-none mt-0.5 truncate">{user.role}</p>
                   </div>
-                  <ChevronDown className="w-3.5 h-3.5 text-slate-400 group-hover:text-slate-600" />
+                  <ChevronDown className={`w-3.5 h-3.5 text-slate-400 group-hover:text-slate-600 transition-transform ${showProfileMenu ? 'rotate-180' : ''}`} />
                 </div>
                 {/* Profile dropdown overlay */}
-                <div className="absolute right-0 mt-2 w-56 bg-white border border-slate-200 rounded-xl shadow-lg opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto transition duration-200 z-50 p-2">
+                <div className={`absolute right-0 mt-2 w-60 bg-white border border-slate-200 rounded-2xl shadow-xl transition-all duration-200 z-50 p-2.5 ${showProfileMenu ? 'opacity-100 pointer-events-auto scale-100' : 'opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto'}`}>
+                  {/* Personalized status message inside profile popover */}
+                  <div className="px-3 py-2 bg-gradient-to-r from-teal-50 via-emerald-50/60 to-teal-50 border border-teal-100 rounded-xl mb-2 text-left flex items-center gap-2">
+                    <Sparkles className="w-3.5 h-3.5 text-teal-600 shrink-0 animate-pulse" />
+                    <p className="text-[11px] font-semibold text-teal-900 leading-tight">
+                      {user ? `Personalized for ${user.name}` : 'Clinical study & decision platform'}
+                    </p>
+                  </div>
                   <div className="px-3 py-2 border-b border-slate-100 text-left">
                     <p className="text-xs font-bold text-slate-800 truncate">{user.name}</p>
                     <p className="text-[10px] text-slate-400 font-mono mt-0.5 truncate">{user.email}</p>
-                    <div className="mt-1.5 inline-flex items-center px-1.5 py-0.5 text-[9px] font-semibold bg-teal-50 text-teal-700 rounded-md border border-teal-100">
+                    <div className="mt-1.5 inline-flex items-center px-2 py-0.5 text-[9px] font-semibold bg-teal-50 text-teal-700 rounded-md border border-teal-100">
                       {user.level}
                     </div>
                   </div>
                   <div className="px-3 py-2 border-b border-slate-100 text-left">
                     <div className="flex justify-between text-[10px] font-bold text-slate-400 uppercase tracking-wide">
                       <span>Curriculum Status</span>
-                      <span className="text-teal-600">Active</span>
+                      <span className="text-teal-600 font-semibold">Active</span>
                     </div>
                     <p className="text-[10px] text-slate-500 mt-1 leading-normal">
                       Focus Area: {user.role === 'Lead Clinical Instructor' ? 'Clinical Pharmacy & Board Preparation' : 'Therapeutics & Advanced PK'}
                     </p>
                   </div>
                   <button
-                    onClick={handleLogout}
-                    className="w-full flex items-center gap-2 text-left px-3 py-2 text-xs text-red-600 hover:bg-red-50 rounded-lg transition mt-1 font-semibold cursor-pointer"
+                    onClick={() => {
+                      setShowProfileMenu(false);
+                      handleLogout();
+                    }}
+                    className="w-full flex items-center gap-2 text-left px-3 py-2 text-xs text-red-600 hover:bg-red-50 rounded-xl transition mt-1 font-semibold cursor-pointer"
                   >
                     <LogOut className="w-3.5 h-3.5" />
                     <span>Log Out</span>
@@ -2023,11 +2062,70 @@ Format your entire evaluation response cleanly using standard headings, bullet p
                         </div>
                       </div>
 
-                      {/* Main Note Text Content */}
-                      <div className="space-y-4">
-                        <h4 className="text-xs uppercase font-bold text-slate-400 tracking-wider">Lecture Content & Notes</h4>
-                        <div className="bg-slate-50/50 p-4 rounded-xl border border-slate-150 max-h-[250px] overflow-y-auto text-sm text-slate-750 leading-relaxed whitespace-pre-wrap">
-                          {selectedRevisionNote.content}
+                      {/* Main Note Text Content & AI Reader / Translation Bar */}
+                      <div className="bg-slate-50/80 border border-slate-200 rounded-xl p-4 space-y-3">
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 border-b border-slate-200 pb-3">
+                          <div className="flex items-center space-x-2">
+                            <Languages className="w-4 h-4 text-teal-600" />
+                            <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider">
+                              Document Reader & AI Translation Bar
+                            </h4>
+                          </div>
+
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <div className="flex items-center gap-1.5 bg-white border border-slate-250 rounded-lg px-2.5 py-1 text-xs shadow-2xs">
+                              <Globe className="w-3.5 h-3.5 text-slate-400" />
+                              <select
+                                value={targetTranslationLang}
+                                onChange={(e) => setTargetTranslationLang(e.target.value)}
+                                className="bg-transparent text-xs font-medium text-slate-700 focus:outline-hidden cursor-pointer"
+                              >
+                                <option value="English">English</option>
+                                <option value="Spanish">Spanish (Español)</option>
+                                <option value="French">French (Français)</option>
+                                <option value="Arabic">Arabic (العربية)</option>
+                                <option value="German">German (Deutsch)</option>
+                                <option value="Chinese">Chinese (中文)</option>
+                                <option value="Portuguese">Portuguese</option>
+                                <option value="Swahili">Swahili</option>
+                              </select>
+                            </div>
+
+                            <button
+                              type="button"
+                              onClick={() => handleTranslateDocument()}
+                              disabled={isTranslatingDoc}
+                              className="bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold px-3 py-1.5 rounded-lg shadow-2xs flex items-center gap-1.5 cursor-pointer disabled:opacity-50 transition"
+                            >
+                              {isTranslatingDoc ? (
+                                <>
+                                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                  <span>Translating & Formatting...</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Sparkles className="w-3.5 h-3.5" />
+                                  <span>Translate & Format to Readable Text</span>
+                                </>
+                              )}
+                            </button>
+                          </div>
+                        </div>
+
+                        {/* Formatted Reader View Container */}
+                        <div className="space-y-1.5">
+                          <div className="flex items-center justify-between">
+                            <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+                              Formatted Document Content
+                            </span>
+                            <span className="text-[10px] bg-teal-50 text-teal-800 border border-teal-200/80 px-2 py-0.5 rounded-md font-semibold">
+                              Reader-Optimized Text
+                            </span>
+                          </div>
+
+                          <div className="bg-white p-4.5 rounded-xl border border-slate-200 max-h-[380px] overflow-y-auto text-sm text-slate-800 leading-relaxed shadow-3xs">
+                            <AIResponseRenderer content={selectedRevisionNote.content} />
+                          </div>
                         </div>
                       </div>
 
@@ -4148,7 +4246,7 @@ Format your entire evaluation response cleanly using standard headings, bullet p
       {/* FOOTER COGNIZANCE */}
       <footer className="bg-white border-t border-slate-200 py-6 text-xs text-slate-400 mt-auto" id="app_footer_note">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 text-center space-y-2">
-          <p className="font-bold text-teal-700 tracking-wide text-xs uppercase" id="footer_pharmora_brand">Pharmora &bull; Built in Collaboration with AI Studio</p>
+          <p className="font-bold text-teal-700 tracking-wide text-xs uppercase" id="footer_pharmora_brand">Pharmora &bull; Copyright 2026</p>
           <p className="max-w-xl mx-auto leading-relaxed">
             Designed purely for educational instruction of pharmaceutical sciences. Never substitute custom educational outputs for licensed practitioner consultations or verified medical guideline records.
           </p>
