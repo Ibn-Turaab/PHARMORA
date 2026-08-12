@@ -106,6 +106,8 @@ export interface RegisteredUser {
   role: string;
   level: string;
   registeredAt: string;
+  lastActiveAt?: string;
+  usageCount?: number;
   status: 'Active' | 'Suspended' | 'Pending Review';
   isDemo?: boolean;
 }

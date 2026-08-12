@@ -500,12 +500,30 @@ export default function App() {
       status: 'Active'
     },
     {
-      id: 'usr-scholar-105',
-      name: 'Tunde Bakare',
-      email: 't.bakare@pharmora.edu',
-      role: 'Research Scholar',
-      level: 'PharmD / MSc Candidate',
-      registeredAt: '2026-08-10T16:45:00.000Z',
+      id: 'usr-physician-105',
+      name: 'Dr. Marcus Vance',
+      email: 'm.vance@pharmora.edu',
+      role: 'Medical Doctor / Physician',
+      level: 'Internal Medicine Attending',
+      registeredAt: '2026-08-11T09:15:00.000Z',
+      status: 'Active'
+    },
+    {
+      id: 'usr-nurse-106',
+      name: 'Sarah Jenkins, RN',
+      email: 's.jenkins@pharmora.edu',
+      role: 'Nurse / Nursing Professional',
+      level: 'Critical Care Clinical Specialist',
+      registeredAt: '2026-08-11T14:30:00.000Z',
+      status: 'Active'
+    },
+    {
+      id: 'usr-nonmed-107',
+      name: 'Alex Rivera',
+      email: 'a.rivera@pharmora.edu',
+      role: 'Non-Medical Professional',
+      level: 'Healthcare Tech Analyst',
+      registeredAt: '2026-08-12T08:00:00.000Z',
       status: 'Active'
     }
   ];
@@ -526,6 +544,48 @@ export default function App() {
   useEffect(() => {
     localStorage.setItem('pharmora_registered_users', JSON.stringify(registeredUsers));
   }, [registeredUsers]);
+
+  // Guest Usage & Feature Limit Control for Unregistered Users
+  const GUEST_USAGE_LIMIT = 3;
+  const [guestUsageCount, setGuestUsageCount] = useState<number>(() => {
+    const saved = localStorage.getItem('pharmora_guest_usage_count');
+    return saved ? parseInt(saved, 10) || 0 : 0;
+  });
+
+  // Feature Access & Registration Usage Recorder
+  const checkAndRecordFeatureUsage = (): boolean => {
+    if (user) {
+      // Logged-in registered user: Record activity timestamp and query usage count in admin database
+      setRegisteredUsers(prev => prev.map(u => {
+        if (u.email.toLowerCase() === user.email.toLowerCase()) {
+          return {
+            ...u,
+            usageCount: (u.usageCount || 0) + 1,
+            lastActiveAt: new Date().toISOString()
+          };
+        }
+        return u;
+      }));
+      return true; // Unrestricted access for registered users
+    }
+
+    // Unregistered guest user limit check
+    if (guestUsageCount >= GUEST_USAGE_LIMIT) {
+      setAuthTab('signup');
+      setAuthError(`🔒 Guest Free Trial Limit Reached (${guestUsageCount}/${GUEST_USAGE_LIMIT} actions used). Please sign up or register your free account to unlock unlimited access!`);
+      setShowAuthModal(true);
+      return false; // Block feature execution
+    }
+
+    // Increment guest usage count
+    setGuestUsageCount(prev => {
+      const next = prev + 1;
+      localStorage.setItem('pharmora_guest_usage_count', next.toString());
+      return next;
+    });
+
+    return true; // Allowed within trial limit
+  };
 
   // Admin Access & Demo Profile Security States
   const [showAdminDashboard, setShowAdminDashboard] = useState(false);
@@ -770,6 +830,8 @@ export default function App() {
         role: authRole,
         level: authLevel.trim() || 'Pharmacy Student',
         registeredAt: new Date().toISOString(),
+        lastActiveAt: new Date().toISOString(),
+        usageCount: 0,
         status: 'Active'
       };
 
@@ -784,6 +846,8 @@ export default function App() {
 
       localStorage.setItem('pharmora_user', JSON.stringify(loggedInUser));
       setUser(loggedInUser);
+      setGuestUsageCount(0);
+      localStorage.setItem('pharmora_guest_usage_count', '0');
 
       if (cleanEmail === 'admin@pharmora.edu') {
         setIsAdminUnlocked(true);
@@ -801,6 +865,17 @@ export default function App() {
           return;
         }
 
+        // Record last active timestamp in registry
+        setRegisteredUsers(prev => prev.map(u => {
+          if (u.id === foundUser.id) {
+            return {
+              ...u,
+              lastActiveAt: new Date().toISOString()
+            };
+          }
+          return u;
+        }));
+
         const activeUser = {
           name: foundUser.name,
           email: foundUser.email,
@@ -810,6 +885,8 @@ export default function App() {
 
         localStorage.setItem('pharmora_user', JSON.stringify(activeUser));
         setUser(activeUser);
+        setGuestUsageCount(0);
+        localStorage.setItem('pharmora_guest_usage_count', '0');
 
         if (cleanEmail === 'admin@pharmora.edu' || foundUser.role.toLowerCase().includes('instructor')) {
           setIsAdminUnlocked(true);
@@ -818,7 +895,7 @@ export default function App() {
         setShowAuthModal(false);
         resetAuthFields();
       } else {
-        // Dynamic fallback user creation
+        // Dynamic fallback user creation for unindexed logins
         const guestName = cleanEmail.split('@')[0].replace(/[._]/g, ' ');
         const formattedName = guestName.charAt(0).toUpperCase() + guestName.slice(1);
         const dynamicUserObj: RegisteredUser = {
@@ -828,6 +905,8 @@ export default function App() {
           role: authRole,
           level: authLevel,
           registeredAt: new Date().toISOString(),
+          lastActiveAt: new Date().toISOString(),
+          usageCount: 0,
           status: 'Active'
         };
 
@@ -841,6 +920,8 @@ export default function App() {
         };
         localStorage.setItem('pharmora_user', JSON.stringify(dynamicUser));
         setUser(dynamicUser);
+        setGuestUsageCount(0);
+        localStorage.setItem('pharmora_guest_usage_count', '0');
 
         if (cleanEmail === 'admin@pharmora.edu') {
           setIsAdminUnlocked(true);
@@ -887,6 +968,8 @@ export default function App() {
       role: newUserRole,
       level: newUserLevel.trim() || 'Pharmacy Student',
       registeredAt: new Date().toISOString(),
+      lastActiveAt: new Date().toISOString(),
+      usageCount: 0,
       status: newUserStatus
     };
 
@@ -897,9 +980,9 @@ export default function App() {
   };
 
   const handleExportUsersCSV = () => {
-    const headers = 'ID,Name,Email,Role,Academic Level,Registered At,Status,Is Demo\n';
+    const headers = 'ID,Name,Email,Role,Academic Level,Registered At,Last Active At,Usage Count,Status,Is Demo\n';
     const rows = registeredUsers.map(u => 
-      `"${u.id}","${u.name.replace(/"/g, '""')}","${u.email}","${u.role}","${u.level}","${u.registeredAt}","${u.status}","${u.isDemo ? 'Yes' : 'No'}"`
+      `"${u.id}","${u.name.replace(/"/g, '""')}","${u.email}","${u.role}","${u.level}","${u.registeredAt}","${u.lastActiveAt || u.registeredAt}","${u.usageCount || 0}","${u.status}","${u.isDemo ? 'Yes' : 'No'}"`
     ).join('\n');
 
     const blob = new Blob([headers + rows], { type: 'text/csv;charset=utf-8;' });
@@ -907,6 +990,17 @@ export default function App() {
     const link = document.createElement('a');
     link.href = url;
     link.setAttribute('download', `pharmora_registered_users_${new Date().toISOString().slice(0, 10)}.csv`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  };
+
+  const handleExportUsersJSON = () => {
+    const blob = new Blob([JSON.stringify(registeredUsers, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.setAttribute('download', `pharmora_registered_users_backup_${new Date().toISOString().slice(0, 10)}.json`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -1064,6 +1158,7 @@ export default function App() {
 
   // Handle Revision Smart Summary Generation
   const handleGenerateSmartSummary = async (note: RevisionNote) => {
+    if (!checkAndRecordFeatureUsage()) return;
     setIsSummarizing(true);
     try {
       const prompt = `Please create a premium, high-yield smart summary of the following revision lecture notes for final-year pharmacy board exams. 
@@ -1097,6 +1192,7 @@ Make it extremely professional and clinical.`;
   // Handle OSCE Counseling AI Evaluation
   const handleEvaluateOSCE = async (station: OSCEStation) => {
     if (!osceUserAnswer.trim()) return;
+    if (!checkAndRecordFeatureUsage()) return;
     setOsceIsEvaluating(true);
     setOsceEvaluation('');
     try {
@@ -1145,6 +1241,7 @@ Format your entire evaluation response cleanly using standard headings, bullet p
   const handleSendMessage = async (textToSend?: string) => {
     const text = textToSend || inputMessage;
     if (!text.trim()) return;
+    if (!checkAndRecordFeatureUsage()) return;
 
     const userMsg: Message = {
       id: Date.now().toString(),
@@ -1349,6 +1446,7 @@ Format your entire evaluation response cleanly using standard headings, bullet p
     if (e) e.preventDefault();
     const queryToSearch = (customQuery || drugSearchQuery).trim();
     if (!queryToSearch) return;
+    if (!checkAndRecordFeatureUsage()) return;
 
     setIsDrugInfoLoading(true);
     setDrugInfoError(null);
@@ -1419,6 +1517,7 @@ Format your entire evaluation response cleanly using standard headings, bullet p
     const drugA = compareDrugA.trim() || selectedDrugProfile?.genericName || '';
     const drugB = compareDrugB.trim();
     if (!drugA || !drugB) return;
+    if (!checkAndRecordFeatureUsage()) return;
 
     setIsCompareLoading(true);
     setComparisonResult(null);
@@ -1502,6 +1601,7 @@ Format your entire evaluation response cleanly using standard headings, bullet p
   const handleGenerateQuiz = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!quizTopic.trim()) return;
+    if (!checkAndRecordFeatureUsage()) return;
 
     setIsQuizLoading(true);
     setQuizData(null);
@@ -1530,6 +1630,7 @@ Format your entire evaluation response cleanly using standard headings, bullet p
   const handleGenerateCase = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!caseTopic.trim()) return;
+    if (!checkAndRecordFeatureUsage()) return;
 
     setIsCaseLoading(true);
     setCaseData(null);
@@ -5597,12 +5698,26 @@ Format your entire evaluation response cleanly using standard headings, bullet p
                     <select
                       value={authRole}
                       onChange={(e) => setAuthRole(e.target.value)}
-                      className="w-full bg-white border border-slate-250 rounded-xl px-2.5 py-2 text-xs focus:outline-hidden focus:ring-2 focus:ring-teal-500 text-slate-700 font-semibold text-ellipsis overflow-hidden"
+                      className="w-full bg-white border border-slate-250 rounded-xl px-2.5 py-2 text-xs focus:outline-hidden focus:ring-2 focus:ring-teal-500 text-slate-700 font-semibold text-ellipsis overflow-hidden cursor-pointer"
                     >
-                      <option value="Pharmacy Student">Pharmacy Student</option>
-                      <option value="Clinical Pharmacist">Clinical Pharmacist</option>
-                      <option value="Faculty Advisor">Faculty Advisor</option>
-                      <option value="Research Scholar">Research Scholar</option>
+                      <optgroup label="Pharmacy & Clinical">
+                        <option value="Pharmacy Student">Pharmacy Student</option>
+                        <option value="Clinical Pharmacist">Clinical Pharmacist</option>
+                        <option value="Faculty Advisor">Faculty Advisor / Educator</option>
+                        <option value="Research Scholar">Research Scholar</option>
+                      </optgroup>
+                      <optgroup label="Other Medical Professionals">
+                        <option value="Medical Doctor / Physician">Medical Doctor / Physician</option>
+                        <option value="Nurse / Nursing Professional">Nurse / Nursing Professional</option>
+                        <option value="Dentist / Dental Specialist">Dentist / Dental Specialist</option>
+                        <option value="Medical Student">Medical Student</option>
+                        <option value="Allied Health Professional">Allied Health Professional</option>
+                      </optgroup>
+                      <optgroup label="Non-Medical & General">
+                        <option value="Non-Medical Professional">Non-Medical Professional</option>
+                        <option value="General Learner">General Learner / Independent Scholar</option>
+                        <option value="Other / General Interest">Other / General Interest</option>
+                      </optgroup>
                     </select>
                   </div>
                   <div className="space-y-1">
@@ -5767,6 +5882,14 @@ Format your entire evaluation response cleanly using standard headings, bullet p
               <div className="flex items-center gap-2">
                 <button
                   type="button"
+                  onClick={handleExportUsersJSON}
+                  className="hidden sm:flex items-center gap-1.5 bg-slate-800 hover:bg-slate-700 text-teal-300 border border-teal-500/30 text-xs font-bold px-3 py-1.5 rounded-lg transition shadow-xs cursor-pointer"
+                >
+                  <FileText className="w-3.5 h-3.5" />
+                  <span>Export JSON</span>
+                </button>
+                <button
+                  type="button"
                   onClick={handleExportUsersCSV}
                   className="hidden sm:flex items-center gap-1.5 bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold px-3 py-1.5 rounded-lg transition shadow-xs cursor-pointer"
                 >
@@ -5807,24 +5930,24 @@ Format your entire evaluation response cleanly using standard headings, bullet p
 
                 <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-2xs">
                   <div className="flex items-center justify-between text-slate-500">
-                    <span className="text-[11px] font-bold uppercase tracking-wider">Pharmacy Students</span>
+                    <span className="text-[11px] font-bold uppercase tracking-wider">Students & Trainees</span>
                     <GraduationCap className="w-4 h-4 text-emerald-600" />
                   </div>
                   <p className="text-2xl font-extrabold text-slate-900 mt-1">
-                    {registeredUsers.filter(u => u.role.toLowerCase().includes('student')).length}
+                    {registeredUsers.filter(u => u.role.toLowerCase().includes('student') || u.role.toLowerCase().includes('learner')).length}
                   </p>
-                  <p className="text-[10px] text-emerald-600 font-medium mt-0.5">Undergraduate & PharmD</p>
+                  <p className="text-[10px] text-emerald-600 font-medium mt-0.5">Pharmacy, Medical & General</p>
                 </div>
 
                 <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-2xs">
                   <div className="flex items-center justify-between text-slate-500">
-                    <span className="text-[11px] font-bold uppercase tracking-wider">Faculty & Admin</span>
+                    <span className="text-[11px] font-bold uppercase tracking-wider">Clinicians & Professionals</span>
                     <Stethoscope className="w-4 h-4 text-indigo-600" />
                   </div>
                   <p className="text-2xl font-extrabold text-slate-900 mt-1">
-                    {registeredUsers.filter(u => u.role.toLowerCase().includes('instructor') || u.role.toLowerCase().includes('faculty') || u.role.toLowerCase().includes('pharmacist')).length}
+                    {registeredUsers.filter(u => u.role.toLowerCase().includes('doctor') || u.role.toLowerCase().includes('physician') || u.role.toLowerCase().includes('nurse') || u.role.toLowerCase().includes('pharmacist') || u.role.toLowerCase().includes('faculty') || u.role.toLowerCase().includes('professional') || u.role.toLowerCase().includes('scholar')).length}
                   </p>
-                  <p className="text-[10px] text-indigo-600 font-medium mt-0.5">Clinical Preceptors & Staff</p>
+                  <p className="text-[10px] text-indigo-600 font-medium mt-0.5">Medical, Allied & Non-Medical</p>
                 </div>
 
                 <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-2xs">
@@ -5864,13 +5987,27 @@ Format your entire evaluation response cleanly using standard headings, bullet p
                   <select
                     value={adminRoleFilter}
                     onChange={(e) => setAdminRoleFilter(e.target.value)}
-                    className="bg-slate-50 border border-slate-250 rounded-xl px-3 py-2 text-xs font-semibold text-slate-700 focus:outline-hidden focus:ring-2 focus:ring-teal-500 w-full sm:w-auto"
+                    className="bg-slate-50 border border-slate-250 rounded-xl px-3 py-2 text-xs font-semibold text-slate-700 focus:outline-hidden focus:ring-2 focus:ring-teal-500 w-full sm:w-auto cursor-pointer"
                   >
-                    <option value="ALL">All Roles</option>
-                    <option value="Pharmacy Student">Pharmacy Student</option>
-                    <option value="Clinical Pharmacist">Clinical Pharmacist</option>
-                    <option value="Faculty Advisor">Faculty Advisor / Instructor</option>
-                    <option value="Research Scholar">Research Scholar</option>
+                    <option value="ALL">All Roles & Categories</option>
+                    <optgroup label="Pharmacy & Clinical">
+                      <option value="Pharmacy Student">Pharmacy Student</option>
+                      <option value="Clinical Pharmacist">Clinical Pharmacist</option>
+                      <option value="Faculty Advisor">Faculty Advisor / Instructor</option>
+                      <option value="Research Scholar">Research Scholar</option>
+                    </optgroup>
+                    <optgroup label="Other Medical Professionals">
+                      <option value="Medical Doctor / Physician">Medical Doctor / Physician</option>
+                      <option value="Nurse / Nursing Professional">Nurse / Nursing Professional</option>
+                      <option value="Dentist / Dental Specialist">Dentist / Dental Specialist</option>
+                      <option value="Medical Student">Medical Student</option>
+                      <option value="Allied Health Professional">Allied Health Professional</option>
+                    </optgroup>
+                    <optgroup label="Non-Medical & General">
+                      <option value="Non-Medical Professional">Non-Medical Professional</option>
+                      <option value="General Learner">General Learner</option>
+                      <option value="Other / General Interest">Other / General Interest</option>
+                    </optgroup>
                   </select>
                 </div>
               </div>
@@ -5885,6 +6022,7 @@ Format your entire evaluation response cleanly using standard headings, bullet p
                         <th className="py-3 px-4">Email Address</th>
                         <th className="py-3 px-4">Role & Level</th>
                         <th className="py-3 px-4">Registration Date</th>
+                        <th className="py-3 px-4">Activity & Usage</th>
                         <th className="py-3 px-4">Status</th>
                         <th className="py-3 px-4 text-right">Actions</th>
                       </tr>
@@ -5932,6 +6070,17 @@ Format your entire evaluation response cleanly using standard headings, bullet p
                                 hour: '2-digit',
                                 minute: '2-digit'
                               })}
+                            </td>
+
+                            <td className="py-3 px-4">
+                              <div className="flex flex-col gap-0.5 text-[11px]">
+                                <span className="font-semibold text-teal-800">
+                                  {registeredUser.usageCount || 0} features used
+                                </span>
+                                <span className="text-[10px] text-slate-500">
+                                  Last active: {registeredUser.lastActiveAt ? new Date(registeredUser.lastActiveAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : 'Recently'}
+                                </span>
+                              </div>
                             </td>
 
                             <td className="py-3 px-4">
@@ -6058,12 +6207,26 @@ Format your entire evaluation response cleanly using standard headings, bullet p
                   <select
                     value={newUserRole}
                     onChange={(e) => setNewUserRole(e.target.value)}
-                    className="w-full bg-white border border-slate-250 rounded-xl px-2.5 py-2 text-xs font-semibold text-slate-700"
+                    className="w-full bg-white border border-slate-250 rounded-xl px-2.5 py-2 text-xs font-semibold text-slate-700 cursor-pointer"
                   >
-                    <option value="Pharmacy Student">Pharmacy Student</option>
-                    <option value="Clinical Pharmacist">Clinical Pharmacist</option>
-                    <option value="Faculty Advisor">Faculty Advisor</option>
-                    <option value="Research Scholar">Research Scholar</option>
+                    <optgroup label="Pharmacy & Clinical">
+                      <option value="Pharmacy Student">Pharmacy Student</option>
+                      <option value="Clinical Pharmacist">Clinical Pharmacist</option>
+                      <option value="Faculty Advisor">Faculty Advisor / Educator</option>
+                      <option value="Research Scholar">Research Scholar</option>
+                    </optgroup>
+                    <optgroup label="Other Medical Professionals">
+                      <option value="Medical Doctor / Physician">Medical Doctor / Physician</option>
+                      <option value="Nurse / Nursing Professional">Nurse / Nursing Professional</option>
+                      <option value="Dentist / Dental Specialist">Dentist / Dental Specialist</option>
+                      <option value="Medical Student">Medical Student</option>
+                      <option value="Allied Health Professional">Allied Health Professional</option>
+                    </optgroup>
+                    <optgroup label="Non-Medical & General">
+                      <option value="Non-Medical Professional">Non-Medical Professional</option>
+                      <option value="General Learner">General Learner / Independent Scholar</option>
+                      <option value="Other / General Interest">Other / General Interest</option>
+                    </optgroup>
                   </select>
                 </div>
 
