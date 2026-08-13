@@ -1179,7 +1179,10 @@ Make it extremely professional and clinical.`;
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ messages: [{ role: 'user', content: prompt }], mode: 'notes' })
       });
-      if (!response.ok) throw new Error('Failed to reach AI platform');
+      if (!response.ok) {
+        const errorData = await response.json().catch(() => ({}));
+        throw new Error(errorData.error || `Failed to reach AI platform (${response.status})`);
+      }
       const data = await response.json();
       setSmartSummaries(prev => ({ ...prev, [note.id]: data.text }));
     } catch (err: any) {
@@ -1222,7 +1225,10 @@ Format your entire evaluation response cleanly using standard headings, bullet p
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ messages: [{ role: 'user', content: prompt }], mode: 'general' })
       });
-      if (!response.ok) throw new Error('Evaluation failed');
+      if (!response.ok) {
+        const errorData = await response.json().catch(() => ({}));
+        throw new Error(errorData.error || `Evaluation failed (${response.status})`);
+      }
       const data = await response.json();
       setOsceEvaluation(data.text);
     } catch (err: any) {
@@ -1263,7 +1269,10 @@ Format your entire evaluation response cleanly using standard headings, bullet p
         body: JSON.stringify({ messages: chatHistory, mode: chatMode })
       });
 
-      if (!response.ok) throw new Error('API server returned error status');
+      if (!response.ok) {
+        const errorData = await response.json().catch(() => ({}));
+        throw new Error(errorData.error || `API server returned error (${response.status})`);
+      }
       const data = await response.json();
 
       setMessages(prev => [...prev, {
@@ -1500,7 +1509,10 @@ Format your entire evaluation response cleanly using standard headings, bullet p
         body: JSON.stringify({ query: queryToSearch })
       });
 
-      if (!res.ok) throw new Error('Failed to retrieve drug profile');
+      if (!res.ok) {
+        const errorData = await res.json().catch(() => ({}));
+        throw new Error(errorData.error || `Failed to retrieve drug profile (${res.status})`);
+      }
       const data: DrugProfile = await res.json();
       setSelectedDrugProfile(data);
     } catch (err: any) {
@@ -1528,7 +1540,10 @@ Format your entire evaluation response cleanly using standard headings, bullet p
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ drugA, drugB })
       });
-      if (!res.ok) throw new Error('Failed to generate comparison');
+      if (!res.ok) {
+        const errorData = await res.json().catch(() => ({}));
+        throw new Error(errorData.error || `Failed to generate comparison (${res.status})`);
+      }
       const data = await res.json();
       setComparisonResult(data);
     } catch (err: any) {
@@ -1555,7 +1570,10 @@ Format your entire evaluation response cleanly using standard headings, bullet p
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ topic: `Pharmacology & Clinical Therapeutics of ${drugName}`, count: 5 })
       });
-      if (!res.ok) throw new Error('Quiz generation failed');
+      if (!res.ok) {
+        const errorData = await res.json().catch(() => ({}));
+        throw new Error(errorData.error || `Quiz generation failed (${res.status})`);
+      }
       const data = await res.json();
       setQuizData(data);
     } catch (err: any) {
@@ -1581,7 +1599,10 @@ Format your entire evaluation response cleanly using standard headings, bullet p
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ topic: `Key mechanisms, indications, side effects, and counseling points for ${drugName}`, count: 5 })
       });
-      if (!res.ok) throw new Error('Flashcards generation failed');
+      if (!res.ok) {
+        const errorData = await res.json().catch(() => ({}));
+        throw new Error(errorData.error || `Flashcards generation failed (${res.status})`);
+      }
       const data = await res.json();
       setQuizData(data);
     } catch (err: any) {
@@ -1616,7 +1637,10 @@ Format your entire evaluation response cleanly using standard headings, bullet p
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ topic: quizTopic })
       });
-      if (!res.ok) throw new Error('Failed to generate quiz deck');
+      if (!res.ok) {
+        const errorData = await res.json().catch(() => ({}));
+        throw new Error(errorData.error || `Failed to generate quiz deck (${res.status})`);
+      }
       const data = await res.json();
       setQuizData(data);
     } catch (err: any) {
@@ -1643,7 +1667,10 @@ Format your entire evaluation response cleanly using standard headings, bullet p
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ topic: caseTopic })
       });
-      if (!res.ok) throw new Error('Failed to generate case study');
+      if (!res.ok) {
+        const errorData = await res.json().catch(() => ({}));
+        throw new Error(errorData.error || `Failed to generate case study (${res.status})`);
+      }
       const data = await res.json();
       setCaseData(data);
     } catch (err: any) {

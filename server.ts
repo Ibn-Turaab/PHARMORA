@@ -31,13 +31,13 @@ app.use(express.json({ limit: '10mb' }));
 // Lazy init Gemini SDK
 let aiClient: GoogleGenAI | null = null;
 function getAI(): GoogleGenAI {
+  const key = process.env.GEMINI_API_KEY;
+  if (!key || !key.trim()) {
+    throw new Error('GEMINI_API_KEY environment variable is missing. Please ensure your Gemini API key is set in Settings > Secrets.');
+  }
   if (!aiClient) {
-    const key = process.env.GEMINI_API_KEY;
-    if (!key) {
-      throw new Error('GEMINI_API_KEY environment variable is required');
-    }
     aiClient = new GoogleGenAI({
-      apiKey: key,
+      apiKey: key.trim(),
       httpOptions: {
         headers: {
           'User-Agent': 'aistudio-build'
@@ -50,7 +50,7 @@ function getAI(): GoogleGenAI {
 
 // Helper function to query Gemini with robust retry (exponential backoff) and fallback models
 async function generateContentWithFallback(ai: GoogleGenAI, params: any) {
-  const modelsToTry = ['gemini-2.5-flash', 'gemini-1.5-flash', 'gemini-2.5-pro'];
+  const modelsToTry = ['gemini-3.7-flash', 'gemini-2.5-flash'];
   let lastError: any = null;
 
   for (const model of modelsToTry) {
@@ -90,6 +90,16 @@ async function generateContentWithFallback(ai: GoogleGenAI, params: any) {
 
   throw lastError || new Error('All Gemini model generation attempts failed.');
 }
+
+// Health check endpoint
+app.get('/api/health', (req, res) => {
+  const hasKey = Boolean(process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY.trim());
+  res.json({
+    status: 'ok',
+    geminiConfigured: hasKey,
+    timestamp: new Date().toISOString()
+  });
+});
 
 // System instructions for standard pharmacy tutor assistant
 const SYSTEM_INSTRUCTION = `You are Pharmora, an advanced, premium, and intelligent AI pharmacy platform and clinical decision support system designed for pharmacy students, interns, lecturers, and practicing pharmacists.
