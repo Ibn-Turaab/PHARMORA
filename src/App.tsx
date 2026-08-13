@@ -1283,10 +1283,14 @@ Format your entire evaluation response cleanly using standard headings, bullet p
       }]);
     } catch (err: any) {
       console.error(err);
+      const msg = err.message || "Failed to reach the AI engine.";
+      const helpfulNote = msg.includes("GEMINI_API_KEY") 
+        ? "" 
+        : " (Please check your connection or verify GEMINI_API_KEY in your environment settings).";
       setMessages(prev => [...prev, {
         id: (Date.now() + 1).toString(),
         role: 'assistant',
-        content: `⚠️ Sorry, I encountered an issue: ${err.message || "Failed to reach the AI engine."}. Please ensure your GEMINI_API_KEY is configured in AI Studio or try again shortly.`,
+        content: `⚠️ ${msg}${helpfulNote}`,
         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
       }]);
     } finally {

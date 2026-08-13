@@ -50,7 +50,7 @@ function getAI(): GoogleGenAI {
 
 // Helper function to query Gemini with robust retry (exponential backoff) and fallback models
 async function generateContentWithFallback(ai: GoogleGenAI, params: any) {
-  const modelsToTry = ['gemini-3.7-flash', 'gemini-2.5-flash'];
+  const modelsToTry = ['gemini-2.5-flash', 'gemini-3.7-flash'];
   let lastError: any = null;
 
   for (const model of modelsToTry) {
@@ -736,7 +736,15 @@ ${text.slice(0, 30000)}`;
   }
 });
 
-// For development, use Vite's dev server middleware
+// Explicit 404 handler for all unmatched API routes to prevent returning index.html
+app.all('/api/*', (req, res) => {
+  res.status(404).json({ 
+    error: `API endpoint '${req.method} ${req.path}' not found. Please verify the URL or ensure the backend server is running.`,
+    status: 404 
+  });
+});
+
+// For development, use Vite's dev server middleware; for production, serve static files
 async function bootstrap() {
   if (process.env.DISABLE_HMR === 'true' || process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
@@ -760,6 +768,13 @@ async function bootstrap() {
   });
 }
 
-bootstrap().catch((err) => {
-  console.error('Failed to start server:', err);
-});
+// Start server if not running inside a serverless environment (e.g. Vercel)
+if (!process.env.VERCEL) {
+  bootstrap().catch((err) => {
+    console.error('Failed to start server:', err);
+  });
+}
+
+export default app;
+export { app };
+
