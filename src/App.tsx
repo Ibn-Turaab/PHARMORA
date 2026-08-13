@@ -546,7 +546,7 @@ export default function App() {
   }, [registeredUsers]);
 
   // Guest Usage & Feature Limit Control for Unregistered Users
-  const GUEST_USAGE_LIMIT = 3;
+  const GUEST_USAGE_LIMIT = 2;
   const [guestUsageCount, setGuestUsageCount] = useState<number>(() => {
     const saved = localStorage.getItem('pharmora_guest_usage_count');
     return saved ? parseInt(saved, 10) || 0 : 0;
@@ -1903,17 +1903,23 @@ Format your entire evaluation response cleanly using standard headings, bullet p
                 </div>
               </div>
             ) : (
-              <button
-                onClick={() => {
-                  setAuthTab('login');
-                  setShowAuthModal(true);
-                }}
-                className="flex items-center space-x-1.5 bg-gradient-to-r from-teal-600 to-teal-700 hover:from-teal-700 hover:to-teal-800 text-white text-xs font-semibold px-3.5 py-2.5 rounded-xl shadow-xs hover:shadow-md transition duration-200 cursor-pointer"
-                id="login_trigger_btn"
-              >
-                <LogIn className="w-3.5 h-3.5" />
-                <span>Sign In / Join</span>
-              </button>
+              <div className="flex items-center gap-2">
+                <div className="hidden sm:flex items-center gap-1.5 px-2.5 py-1.5 bg-amber-50 border border-amber-200 text-amber-800 rounded-xl text-[11px] font-semibold">
+                  <span className="w-2 h-2 rounded-full bg-amber-500 animate-pulse"></span>
+                  <span>Guest Trial: {guestUsageCount}/{GUEST_USAGE_LIMIT} used</span>
+                </div>
+                <button
+                  onClick={() => {
+                    setAuthTab('login');
+                    setShowAuthModal(true);
+                  }}
+                  className="flex items-center space-x-1.5 bg-gradient-to-r from-teal-600 to-teal-700 hover:from-teal-700 hover:to-teal-800 text-white text-xs font-semibold px-3.5 py-2.5 rounded-xl shadow-xs hover:shadow-md transition duration-200 cursor-pointer"
+                  id="login_trigger_btn"
+                >
+                  <LogIn className="w-3.5 h-3.5" />
+                  <span>Sign In / Join</span>
+                </button>
+              </div>
             )}
           </div>
         </div>
