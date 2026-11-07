@@ -1,0 +1,49 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "Registered healthcare scholar, pharmacy student, or faculty user profile.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "description": "Firebase Auth UID" },
+        "name": { "type": "string", "description": "Full clinical or academic name" },
+        "email": { "type": "string", "format": "email", "description": "Institutional email address" },
+        "phone": { "type": "string", "description": "Contact phone number" },
+        "role": { "type": "string", "description": "Academic or professional role" },
+        "academicLevel": { "type": "string", "description": "Current academic standing or tier" },
+        "status": { "type": "string", "enum": ["active", "suspended"], "description": "Account access status" },
+        "savedNotesCount": { "type": "number", "description": "Count of clinical notes saved" },
+        "completedFlashcards": { "type": "number", "description": "Total revision flashcards reviewed" },
+        "activityCount": { "type": "number", "description": "Clinical actions performed" },
+        "createdAt": { "type": "string", "description": "ISO timestamp of registration" },
+        "updatedAt": { "type": "string", "description": "ISO timestamp of last update" }
+      },
+      "required": ["uid", "name", "email", "role", "academicLevel", "status", "createdAt"]
+    },
+    "ActivityLog": {
+      "title": "ActivityLog",
+      "description": "Audit trail of clinical research and pharmacology actions.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "User identifier" },
+        "userName": { "type": "string", "description": "User name" },
+        "userEmail": { "type": "string", "format": "email", "description": "User email" },
+        "action": { "type": "string", "description": "Action performed" },
+        "category": { "type": "string", "description": "Action category" },
+        "details": { "type": "string", "description": "Optional action details" },
+        "timestamp": { "type": "string", "description": "ISO timestamp of event" }
+      },
+      "required": ["userId", "userName", "userEmail", "action", "category", "timestamp"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/User" },
+      "description": "User profile records indexed by auth UID"
+    },
+    "/activityLogs/{logId}": {
+      "schema": { "$ref": "#/entities/ActivityLog" },
+      "description": "System audit and telemetry activity logs"
+    }
+  }
+}

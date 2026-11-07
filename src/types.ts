@@ -103,11 +103,36 @@ export interface RegisteredUser {
   id: string;
   name: string;
   email: string;
+  phone?: string;
   role: string;
   level: string;
   registeredAt: string;
   lastActiveAt?: string;
+  lastLoginAt?: string;
   usageCount?: number;
   status: 'Active' | 'Suspended' | 'Pending Review';
   isDemo?: boolean;
+  isAdmin?: boolean;
+}
+
+export interface AuthUser {
+  id: string;
+  name: string;
+  email: string;
+  phone?: string;
+  role: string;
+  level: string;
+  isAdmin: boolean;
+  status: 'Active' | 'Suspended' | 'Pending Review';
+  registeredAt: string;
+  lastLoginAt?: string;
+}
+
+export interface AuthResponse {
+  success: boolean;
+  token?: string;
+  user?: AuthUser;
+  error?: string;
+  message?: string;
+  resetCode?: string;
 }

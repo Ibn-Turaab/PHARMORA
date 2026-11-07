@@ -66,7 +66,9 @@ import {
   FileSpreadsheet,
   Eye,
   Filter,
-  Pill
+  Pill,
+  Phone,
+  KeyRound
 } from 'lucide-react';
 import { Message, MCQQuestion, QuizData, Flashcard, ClinicalCase, DrugComparison, ComparedDrug, LabValue, RegisteredUser, DrugProfile } from './types';
 import { VERIFIED_DRUG_DATABASE, POPULAR_SEARCHES, classNamesBrandMappings } from './data/drugDatabase';
@@ -82,6 +84,20 @@ import {
   OSCEStation,
   DrugClassification
 } from './revisionData';
+import {
+  subscribeToAuthChanges,
+  registerWithFirebase,
+  loginWithFirebase,
+  logoutFromFirebase,
+  resetPasswordWithFirebase,
+  subscribeToUsers,
+  subscribeToActivities,
+  logUserActivity,
+  toggleUserStatusInFirestore,
+  updateUserRoleInFirestore,
+  deleteUserFromFirestore,
+  isDesignatedAdmin
+} from './services/firebaseAuth';
 
 // AI Response Renderer Component to cleanly render beautiful structured medical/pharmacy content
 interface AIResponseRendererProps {
@@ -439,111 +455,200 @@ export default function App() {
     return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
   };
 
-  // Authentication & Personalization States (declared first to be accessible in functions below)
+  // Authentication & Personalization States (connected to server database)
   const [user, setUser] = useState<{
+    id?: string;
     name: string;
     email: string;
+    phone?: string;
     role: string;
     level: string;
+    isAdmin?: boolean;
+    status?: 'Active' | 'Suspended' | 'Pending Review';
   } | null>(() => {
     const saved = localStorage.getItem('pharmora_user');
     return saved ? JSON.parse(saved) : null;
   });
   const [showAuthModal, setShowAuthModal] = useState(false);
   const [showProfileMenu, setShowProfileMenu] = useState(false);
-  const [authTab, setAuthTab] = useState<'login' | 'signup'>('login');
+  const [authTab, setAuthTab] = useState<'login' | 'signup' | 'forgot'>('login');
   const [authName, setAuthName] = useState('');
   const [authEmail, setAuthEmail] = useState('');
   const [authPassword, setAuthPassword] = useState('');
+  const [authPhone, setAuthPhone] = useState('');
   const [authRole, setAuthRole] = useState('Pharmacy Student');
   const [authLevel, setAuthLevel] = useState('Final Year (Level 500)');
   const [authError, setAuthError] = useState<string | null>(null);
+  const [authSuccessMsg, setAuthSuccessMsg] = useState<string | null>(null);
+  const [isAuthLoading, setIsAuthLoading] = useState(false);
+
+  // Forgot Password State
+  const [forgotStep, setForgotStep] = useState<1 | 2>(1);
+  const [forgotEmail, setForgotEmail] = useState('');
+  const [forgotCode, setForgotCode] = useState('');
+  const [forgotNewPassword, setForgotNewPassword] = useState('');
+  const [generatedResetCode, setGeneratedResetCode] = useState<string | null>(null);
 
   // Registered Users Registry & Hidden Admin Dashboard States
-  const INITIAL_REGISTERED_USERS: RegisteredUser[] = [
-    {
-      id: 'usr-admin-101',
-      name: 'Dr. Abdul Rahman',
-      email: 'admin@pharmora.edu',
-      role: 'Lead Clinical Instructor',
-      level: 'Faculty Advisor',
-      registeredAt: '2026-08-01T08:30:00.000Z',
-      status: 'Active',
-      isDemo: true
-    },
-    {
-      id: 'usr-student-102',
-      name: 'Amina Bello',
-      email: 'student@pharmora.edu',
-      role: 'Pharmacy Student',
-      level: 'Final Year (Level 500)',
-      registeredAt: '2026-08-05T10:15:00.000Z',
-      status: 'Active',
-      isDemo: true
-    },
-    {
-      id: 'usr-student-103',
-      name: 'Samuel Okafor',
-      email: 's.okafor@pharmora.edu',
-      role: 'Pharmacy Student',
-      level: 'Penultimate Year (Level 400)',
-      registeredAt: '2026-08-08T14:20:00.000Z',
-      status: 'Active'
-    },
-    {
-      id: 'usr-pharmacist-104',
-      name: 'Dr. Chioma Eze',
-      email: 'c.eze@pharmora.edu',
-      role: 'Clinical Pharmacist',
-      level: 'Post-Graduate Residency',
-      registeredAt: '2026-08-10T11:05:00.000Z',
-      status: 'Active'
-    },
-    {
-      id: 'usr-physician-105',
-      name: 'Dr. Marcus Vance',
-      email: 'm.vance@pharmora.edu',
-      role: 'Medical Doctor / Physician',
-      level: 'Internal Medicine Attending',
-      registeredAt: '2026-08-11T09:15:00.000Z',
-      status: 'Active'
-    },
-    {
-      id: 'usr-nurse-106',
-      name: 'Sarah Jenkins, RN',
-      email: 's.jenkins@pharmora.edu',
-      role: 'Nurse / Nursing Professional',
-      level: 'Critical Care Clinical Specialist',
-      registeredAt: '2026-08-11T14:30:00.000Z',
-      status: 'Active'
-    },
-    {
-      id: 'usr-nonmed-107',
-      name: 'Alex Rivera',
-      email: 'a.rivera@pharmora.edu',
-      role: 'Non-Medical Professional',
-      level: 'Healthcare Tech Analyst',
-      registeredAt: '2026-08-12T08:00:00.000Z',
-      status: 'Active'
-    }
-  ];
-
-  const [registeredUsers, setRegisteredUsers] = useState<RegisteredUser[]>(() => {
-    const saved = localStorage.getItem('pharmora_registered_users');
-    if (saved) {
+  const [registeredUsers, setRegisteredUsers] = useState<RegisteredUser[]>([]);
+  const [isAdminLoading, setIsAdminLoading] = useState(false);
+  const [adminError, setAdminError] = useState<string | null>(null);
+  const [showAdminDashboard, setShowAdminDashboard] = useState(false);
+  const [isAdminUnlocked, setIsAdminUnlocked] = useState(() => {
+    const savedUser = localStorage.getItem('pharmora_user');
+    if (savedUser) {
       try {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
-      } catch (e) {
-        console.error('Failed to parse registered users:', e);
-      }
+        const parsed = JSON.parse(savedUser);
+        return Boolean(parsed?.isAdmin || parsed?.email === 'admin@pharmora.edu' || parsed?.role?.toLowerCase().includes('instructor'));
+      } catch (e) {}
     }
-    return INITIAL_REGISTERED_USERS;
+    return false;
   });
+  const [showDemoPasscodePrompt, setShowDemoPasscodePrompt] = useState(false);
+  const [adminPasscode, setAdminPasscode] = useState('');
+  const [passcodeError, setPasscodeError] = useState<string | null>(null);
 
+  // Administrative privileges helper: checks designated master admins and administrator roles
+  const isUserAdmin = Boolean(
+    user && (
+      user.isAdmin ||
+      isDesignatedAdmin(user.email) ||
+      user.email?.toLowerCase().trim() === 'admin@pharmora.edu' ||
+      user.role?.toLowerCase() === 'admin' ||
+      user.role === 'Institutional Administrator'
+    )
+  );
+
+  // Admin Dashboard Filters & Add User Form
+  const [adminUserSearch, setAdminUserSearch] = useState('');
+  const [adminRoleFilter, setAdminRoleFilter] = useState('ALL');
+  const [adminStatusFilter, setAdminStatusFilter] = useState<'ALL' | 'Active' | 'Suspended'>('ALL');
+  const [showAddUserModal, setShowAddUserModal] = useState(false);
+  const [newUserName, setNewUserName] = useState('');
+  const [newUserEmail, setNewUserEmail] = useState('');
+  const [newUserPhone, setNewUserPhone] = useState('');
+  const [newUserPassword, setNewUserPassword] = useState('Pharmora2026!');
+  const [newUserRole, setNewUserRole] = useState('Pharmacy Student');
+  const [newUserLevel, setNewUserLevel] = useState('Final Year (Level 500)');
+  const [newUserStatus, setNewUserStatus] = useState<'Active' | 'Suspended'>('Active');
+
+  // Firebase Authentication & Cloud Firestore session synchronization on mount
   useEffect(() => {
-    localStorage.setItem('pharmora_registered_users', JSON.stringify(registeredUsers));
-  }, [registeredUsers]);
+    // 1. Subscribe to Firebase Auth state & Firestore user document
+    const unsubscribeAuth = subscribeToAuthChanges((firebaseUser) => {
+      if (firebaseUser) {
+        const isAdmin = firebaseUser.role === 'admin' || isDesignatedAdmin(firebaseUser.email);
+        const mappedUser = {
+          id: firebaseUser.uid,
+          name: firebaseUser.name,
+          email: firebaseUser.email,
+          phone: firebaseUser.phone,
+          role: firebaseUser.role,
+          level: firebaseUser.academicLevel,
+          isAdmin,
+          status: (firebaseUser.status === 'suspended' ? 'Suspended' : 'Active') as 'Active' | 'Suspended'
+        };
+        setUser(mappedUser);
+        localStorage.setItem('pharmora_user', JSON.stringify(mappedUser));
+        if (isAdmin) {
+          setIsAdminUnlocked(true);
+        }
+      } else {
+        // Check if there is a local token or demo session
+        const token = localStorage.getItem('pharmora_auth_token');
+        if (token) {
+          fetch('/api/auth/me', {
+            headers: { Authorization: `Bearer ${token}` }
+          })
+            .then(res => res.json())
+            .then(data => {
+              if (data.success && data.user) {
+                setUser(data.user);
+                localStorage.setItem('pharmora_user', JSON.stringify(data.user));
+                if (data.user.isAdmin || data.user.email === 'admin@pharmora.edu' || isDesignatedAdmin(data.user.email)) {
+                  setIsAdminUnlocked(true);
+                }
+              }
+            })
+            .catch(() => {});
+        }
+      }
+    }, (loading) => {
+      setIsAuthLoading(loading);
+    });
+
+    // 2. Real-time Cloud Firestore subscription for registered scholars
+    const unsubscribeUsers = subscribeToUsers((users) => {
+      if (users && users.length > 0) {
+        const mappedUsers: RegisteredUser[] = users.map(u => ({
+          id: u.uid,
+          name: u.name,
+          email: u.email,
+          phone: u.phone,
+          role: u.role,
+          level: u.academicLevel,
+          registeredAt: u.createdAt ? new Date(u.createdAt).toLocaleDateString() : 'Recent',
+          lastLoginAt: 'Just now',
+          lastActiveAt: 'Active now',
+          usageCount: u.activityCount || 1,
+          status: u.status === 'suspended' ? 'Suspended' : 'Active',
+          isDemo: false
+        }));
+        setRegisteredUsers(mappedUsers);
+      } else {
+        fetchAdminUsers();
+      }
+    });
+
+    // 3. Initial database sync fallback
+    fetchAdminUsers();
+
+    return () => {
+      unsubscribeAuth();
+      unsubscribeUsers();
+    };
+  }, []);
+
+  // Fetch admin registered users from server database
+  const fetchAdminUsers = async () => {
+    const token = localStorage.getItem('pharmora_auth_token');
+    const passcode = localStorage.getItem('pharmora_admin_passcode') || 'Turaabpharmora2026';
+    setIsAdminLoading(true);
+    setAdminError(null);
+    try {
+      const headers: Record<string, string> = {
+        'X-Admin-Passcode': passcode
+      };
+      if (token) {
+        headers['Authorization'] = `Bearer ${token}`;
+      }
+      const res = await fetch('/api/admin/users', {
+        headers
+      });
+      const data = await res.json();
+      if (data.success && Array.isArray(data.users)) {
+        setRegisteredUsers(data.users);
+      } else if (data.error) {
+        setAdminError(data.error);
+      }
+    } catch (err: any) {
+      console.error('Failed to load registered users from database:', err);
+      setAdminError('Unable to connect to server user database.');
+    } finally {
+      setIsAdminLoading(false);
+    }
+  };
+
+  // Real-time live polling when admin dashboard is open
+  useEffect(() => {
+    if (showAdminDashboard) {
+      fetchAdminUsers();
+      const interval = setInterval(() => {
+        fetchAdminUsers();
+      }, 5000);
+      return () => clearInterval(interval);
+    }
+  }, [showAdminDashboard]);
 
   // Guest Usage & Feature Limit Control for Unregistered Users
   const GUEST_USAGE_LIMIT = 2;
@@ -555,17 +660,14 @@ export default function App() {
   // Feature Access & Registration Usage Recorder
   const checkAndRecordFeatureUsage = (): boolean => {
     if (user) {
-      // Logged-in registered user: Record activity timestamp and query usage count in admin database
-      setRegisteredUsers(prev => prev.map(u => {
-        if (u.email.toLowerCase() === user.email.toLowerCase()) {
-          return {
-            ...u,
-            usageCount: (u.usageCount || 0) + 1,
-            lastActiveAt: new Date().toISOString()
-          };
-        }
-        return u;
-      }));
+      // Logged-in registered user: Record activity on server database
+      const token = localStorage.getItem('pharmora_auth_token');
+      if (token) {
+        fetch('/api/auth/record-usage', {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${token}` }
+        }).catch(() => {});
+      }
       return true; // Unrestricted access for registered users
     }
 
@@ -586,32 +688,6 @@ export default function App() {
 
     return true; // Allowed within trial limit
   };
-
-  // Admin Access & Demo Profile Security States
-  const [showAdminDashboard, setShowAdminDashboard] = useState(false);
-  const [isAdminUnlocked, setIsAdminUnlocked] = useState(() => {
-    const savedUser = localStorage.getItem('pharmora_user');
-    if (savedUser) {
-      try {
-        const parsed = JSON.parse(savedUser);
-        return parsed?.email === 'admin@pharmora.edu' || parsed?.role?.toLowerCase().includes('instructor');
-      } catch (e) {}
-    }
-    return false;
-  });
-  const [showDemoPasscodePrompt, setShowDemoPasscodePrompt] = useState(false);
-  const [adminPasscode, setAdminPasscode] = useState('');
-  const [passcodeError, setPasscodeError] = useState<string | null>(null);
-
-  // Admin Dashboard Filters & Add User Form
-  const [adminUserSearch, setAdminUserSearch] = useState('');
-  const [adminRoleFilter, setAdminRoleFilter] = useState('ALL');
-  const [showAddUserModal, setShowAddUserModal] = useState(false);
-  const [newUserName, setNewUserName] = useState('');
-  const [newUserEmail, setNewUserEmail] = useState('');
-  const [newUserRole, setNewUserRole] = useState('Pharmacy Student');
-  const [newUserLevel, setNewUserLevel] = useState('Final Year (Level 500)');
-  const [newUserStatus, setNewUserStatus] = useState<'Active' | 'Suspended'>('Active');
 
   const getWelcomeMessage = (currentUser?: any) => {
     const activeUser = currentUser || user;
@@ -799,190 +875,385 @@ export default function App() {
     }
   };
 
-  const handleAuthSubmit = (e: React.FormEvent) => {
+  const handleAuthSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setAuthError(null);
-
-    if (!authEmail || !authPassword) {
-      setAuthError('Please fill in all credentials.');
-      return;
-    }
+    setAuthSuccessMsg(null);
 
     const cleanEmail = authEmail.trim().toLowerCase();
 
-    if (authTab === 'signup') {
-      if (!authName.trim()) {
-        setAuthError('Please provide your full name.');
-        return;
-      }
-      
-      // Check if user is already registered
-      const existingUser = registeredUsers.find(u => u.email.toLowerCase() === cleanEmail);
-      if (existingUser) {
-        setAuthError('This email address is already registered. Please sign in instead.');
-        return;
-      }
+    if (!cleanEmail || !authPassword) {
+      setAuthError('Please fill in all required credentials.');
+      return;
+    }
 
-      const newUserObj: RegisteredUser = {
-        id: `usr-${Date.now()}`,
-        name: authName.trim(),
-        email: cleanEmail,
-        role: authRole,
-        level: authLevel.trim() || 'Pharmacy Student',
-        registeredAt: new Date().toISOString(),
-        lastActiveAt: new Date().toISOString(),
-        usageCount: 0,
-        status: 'Active'
-      };
+    setIsAuthLoading(true);
 
-      setRegisteredUsers(prev => [newUserObj, ...prev]);
-
-      const loggedInUser = {
-        name: newUserObj.name,
-        email: newUserObj.email,
-        role: newUserObj.role,
-        level: newUserObj.level,
-      };
-
-      localStorage.setItem('pharmora_user', JSON.stringify(loggedInUser));
-      setUser(loggedInUser);
-      setGuestUsageCount(0);
-      localStorage.setItem('pharmora_guest_usage_count', '0');
-
-      if (cleanEmail === 'admin@pharmora.edu') {
-        setIsAdminUnlocked(true);
-      }
-
-      setShowAuthModal(false);
-      resetAuthFields();
-    } else {
-      // LOGIN
-      const foundUser = registeredUsers.find(u => u.email.toLowerCase() === cleanEmail);
-
-      if (foundUser) {
-        if (foundUser.status === 'Suspended') {
-          setAuthError('Your account has been suspended by the administrator. Please contact faculty support.');
+    try {
+      if (authTab === 'signup') {
+        if (!authName.trim()) {
+          setAuthError('Please provide your full name.');
+          setIsAuthLoading(false);
           return;
         }
 
-        // Record last active timestamp in registry
-        setRegisteredUsers(prev => prev.map(u => {
-          if (u.id === foundUser.id) {
-            return {
-              ...u,
-              lastActiveAt: new Date().toISOString()
-            };
+        if (authPassword.length < 6) {
+          setAuthError('Password must be at least 6 characters.');
+          setIsAuthLoading(false);
+          return;
+        }
+
+        try {
+          // Register with Firebase Auth & create user document in Firestore
+          const { user: newUser } = await registerWithFirebase({
+            email: cleanEmail,
+            password: authPassword,
+            name: authName.trim(),
+            phone: authPhone.trim(),
+            role: authRole,
+            academicLevel: authLevel.trim() || 'Final Year (Level 500)'
+          });
+
+          const isAdmin = newUser.role === 'admin' || isDesignatedAdmin(newUser.email);
+          const mappedUser = {
+            id: newUser.uid,
+            name: newUser.name,
+            email: newUser.email,
+            phone: newUser.phone,
+            role: newUser.role,
+            level: newUser.academicLevel,
+            isAdmin,
+            status: 'Active' as const
+          };
+          setUser(mappedUser);
+          localStorage.setItem('pharmora_user', JSON.stringify(mappedUser));
+          setGuestUsageCount(0);
+          localStorage.setItem('pharmora_guest_usage_count', '0');
+
+          if (isAdmin) {
+            setIsAdminUnlocked(true);
           }
-          return u;
-        }));
 
-        const activeUser = {
-          name: foundUser.name,
-          email: foundUser.email,
-          role: foundUser.role,
-          level: foundUser.level,
-        };
+          setShowAuthModal(false);
+          resetAuthFields();
+          setAuthSuccessMsg('Welcome to Pharmora! Registered with Cloud Firebase.');
+        } catch (firebaseErr: any) {
+          console.warn('[Firebase Auth] Register note, trying server sync:', firebaseErr.message);
+          // Fallback to server registration API
+          const res = await fetch('/api/auth/register', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              name: authName.trim(),
+              email: cleanEmail,
+              password: authPassword,
+              phone: authPhone.trim(),
+              role: authRole,
+              level: authLevel.trim() || 'Final Year (Level 500)'
+            })
+          });
 
-        localStorage.setItem('pharmora_user', JSON.stringify(activeUser));
-        setUser(activeUser);
-        setGuestUsageCount(0);
-        localStorage.setItem('pharmora_guest_usage_count', '0');
+          const data = await res.json();
+          if (!res.ok || !data.success) {
+            throw new Error(data.error || firebaseErr.message || 'Failed to create account.');
+          }
 
-        if (cleanEmail === 'admin@pharmora.edu' || foundUser.role.toLowerCase().includes('instructor')) {
-          setIsAdminUnlocked(true);
+          if (data.token && data.user) {
+            localStorage.setItem('pharmora_auth_token', data.token);
+            localStorage.setItem('pharmora_user', JSON.stringify(data.user));
+            setUser(data.user);
+            setGuestUsageCount(0);
+            localStorage.setItem('pharmora_guest_usage_count', '0');
+
+            if (data.user.isAdmin || data.user.email === 'admin@pharmora.edu' || isDesignatedAdmin(data.user.email)) {
+              setIsAdminUnlocked(true);
+            }
+            fetchAdminUsers();
+            setShowAuthModal(false);
+            resetAuthFields();
+          }
         }
+      } else if (authTab === 'login') {
+        try {
+          // Log in with Firebase Authentication
+          const { user: loggedInUser } = await loginWithFirebase(cleanEmail, authPassword);
+          if (loggedInUser.status === 'suspended') {
+            await logoutFromFirebase();
+            setAuthError('Your account has been suspended by an administrator.');
+            setIsAuthLoading(false);
+            return;
+          }
 
-        setShowAuthModal(false);
-        resetAuthFields();
-      } else {
-        // Dynamic fallback user creation for unindexed logins
-        const guestName = cleanEmail.split('@')[0].replace(/[._]/g, ' ');
-        const formattedName = guestName.charAt(0).toUpperCase() + guestName.slice(1);
-        const dynamicUserObj: RegisteredUser = {
-          id: `usr-${Date.now()}`,
-          name: formattedName || 'Pharmora Scholar',
+          const isAdmin = loggedInUser.role === 'admin' || isDesignatedAdmin(loggedInUser.email);
+          const mappedUser = {
+            id: loggedInUser.uid,
+            name: loggedInUser.name,
+            email: loggedInUser.email,
+            phone: loggedInUser.phone,
+            role: loggedInUser.role,
+            level: loggedInUser.academicLevel,
+            isAdmin,
+            status: 'Active' as const
+          };
+          setUser(mappedUser);
+          localStorage.setItem('pharmora_user', JSON.stringify(mappedUser));
+          setGuestUsageCount(0);
+          localStorage.setItem('pharmora_guest_usage_count', '0');
+
+          if (isAdmin) {
+            setIsAdminUnlocked(true);
+          }
+
+          setShowAuthModal(false);
+          resetAuthFields();
+          setAuthSuccessMsg(`Welcome back, ${loggedInUser.name}!`);
+        } catch (firebaseErr: any) {
+          console.warn('[Firebase Auth] Login note, trying server sync:', firebaseErr.message);
+          // Fallback to server login API
+          const res = await fetch('/api/auth/login', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              email: cleanEmail,
+              password: authPassword
+            })
+          });
+
+          const data = await res.json();
+          if (!res.ok || !data.success) {
+            throw new Error(data.error || firebaseErr.message || 'Invalid email or password.');
+          }
+
+          if (data.token && data.user) {
+            localStorage.setItem('pharmora_auth_token', data.token);
+            localStorage.setItem('pharmora_user', JSON.stringify(data.user));
+            setUser(data.user);
+            setGuestUsageCount(0);
+            localStorage.setItem('pharmora_guest_usage_count', '0');
+
+            if (data.user.isAdmin || data.user.email === 'admin@pharmora.edu' || isDesignatedAdmin(data.user.email)) {
+              setIsAdminUnlocked(true);
+            }
+            fetchAdminUsers();
+            setShowAuthModal(false);
+            resetAuthFields();
+          }
+        }
+      }
+    } catch (err: any) {
+      setAuthError(err.message || 'Authentication request failed. Please check your connection.');
+    } finally {
+      setIsAuthLoading(false);
+    }
+  };
+
+  const handleRequestResetCode = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAuthError(null);
+    setAuthSuccessMsg(null);
+
+    const cleanEmail = forgotEmail.trim().toLowerCase();
+    if (!cleanEmail) {
+      setAuthError('Please provide your registered account email.');
+      return;
+    }
+
+    setIsAuthLoading(true);
+    try {
+      const res = await fetch('/api/auth/forgot-password', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: cleanEmail })
+      });
+
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || 'Failed to generate reset code.');
+      }
+
+      setGeneratedResetCode(data.resetCode || null);
+      setForgotStep(2);
+      setAuthSuccessMsg(data.message || 'Password reset authorization code generated!');
+    } catch (err: any) {
+      setAuthError(err.message || 'Unable to process password reset request.');
+    } finally {
+      setIsAuthLoading(false);
+    }
+  };
+
+  const handlePerformPasswordReset = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAuthError(null);
+    setAuthSuccessMsg(null);
+
+    const cleanEmail = forgotEmail.trim().toLowerCase();
+    if (!cleanEmail || !forgotCode.trim() || !forgotNewPassword) {
+      setAuthError('Please fill in all fields (email, reset code, and new password).');
+      return;
+    }
+
+    if (forgotNewPassword.length < 6) {
+      setAuthError('New password must be at least 6 characters long.');
+      return;
+    }
+
+    setIsAuthLoading(true);
+    try {
+      const res = await fetch('/api/auth/reset-password', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
           email: cleanEmail,
-          role: authRole,
-          level: authLevel,
-          registeredAt: new Date().toISOString(),
-          lastActiveAt: new Date().toISOString(),
-          usageCount: 0,
-          status: 'Active'
-        };
+          resetCode: forgotCode.trim(),
+          newPassword: forgotNewPassword
+        })
+      });
 
-        setRegisteredUsers(prev => [dynamicUserObj, ...prev]);
-
-        const dynamicUser = {
-          name: dynamicUserObj.name,
-          email: dynamicUserObj.email,
-          role: dynamicUserObj.role,
-          level: dynamicUserObj.level,
-        };
-        localStorage.setItem('pharmora_user', JSON.stringify(dynamicUser));
-        setUser(dynamicUser);
-        setGuestUsageCount(0);
-        localStorage.setItem('pharmora_guest_usage_count', '0');
-
-        if (cleanEmail === 'admin@pharmora.edu') {
-          setIsAdminUnlocked(true);
-        }
-
-        setShowAuthModal(false);
-        resetAuthFields();
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || 'Failed to reset password.');
       }
+
+      fetchAdminUsers();
+      setAuthSuccessMsg('Password updated successfully! You can now log in with your new password.');
+      setAuthTab('login');
+      setAuthEmail(cleanEmail);
+      setAuthPassword('');
+      setForgotStep(1);
+      setForgotCode('');
+      setForgotNewPassword('');
+      setGeneratedResetCode(null);
+    } catch (err: any) {
+      setAuthError(err.message || 'Unable to update password.');
+    } finally {
+      setIsAuthLoading(false);
     }
   };
 
-  const handleDeleteRegisteredUser = (id: string) => {
-    if (window.confirm('Are you sure you want to remove this user from the registry?')) {
+  const handleDeleteRegisteredUser = async (id: string) => {
+    if (!window.confirm('Are you sure you want to permanently delete this user account from the database?')) {
+      return;
+    }
+
+    try {
+      // Sync delete to Cloud Firestore
+      await deleteUserFromFirestore(id).catch(() => {});
+    } catch (e) {}
+
+    const token = localStorage.getItem('pharmora_auth_token');
+    const passcode = localStorage.getItem('pharmora_admin_passcode') || 'Turaabpharmora2026';
+    try {
+      const headers: Record<string, string> = {
+        'X-Admin-Passcode': passcode
+      };
+      if (token) {
+        headers['Authorization'] = `Bearer ${token}`;
+      }
+      const res = await fetch(`/api/admin/users/${id}`, {
+        method: 'DELETE',
+        headers
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || 'Failed to delete user.');
+      }
       setRegisteredUsers(prev => prev.filter(u => u.id !== id));
+      fetchAdminUsers();
+    } catch (err: any) {
+      alert(err.message || 'Failed to delete user from database.');
     }
   };
 
-  const handleToggleUserStatus = (id: string) => {
-    setRegisteredUsers(prev => prev.map(u => {
-      if (u.id === id) {
-        return {
-          ...u,
-          status: u.status === 'Active' ? 'Suspended' : 'Active'
-        };
+  const handleToggleUserStatus = async (id: string) => {
+    const targetUser = registeredUsers.find(u => u.id === id);
+    if (!targetUser) return;
+    const newStatus = targetUser.status === 'Active' ? 'Suspended' : 'Active';
+
+    try {
+      // Sync status change to Cloud Firestore
+      await toggleUserStatusInFirestore(id, newStatus.toLowerCase() as 'active' | 'suspended').catch(() => {});
+    } catch (e) {}
+
+    const token = localStorage.getItem('pharmora_auth_token');
+    const passcode = localStorage.getItem('pharmora_admin_passcode') || 'Turaabpharmora2026';
+    try {
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+        'X-Admin-Passcode': passcode
+      };
+      if (token) {
+        headers['Authorization'] = `Bearer ${token}`;
       }
-      return u;
-    }));
+      const res = await fetch(`/api/admin/users/${id}/status`, {
+        method: 'PATCH',
+        headers,
+        body: JSON.stringify({ status: newStatus })
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || 'Failed to update user status.');
+      }
+      setRegisteredUsers(prev => prev.map(u => u.id === id ? { ...u, status: newStatus } : u));
+      fetchAdminUsers();
+    } catch (err: any) {
+      alert(err.message || 'Failed to update user status in database.');
+    }
   };
 
-  const handleAddUserManually = (e: React.FormEvent) => {
+  const handleAddUserManually = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newUserName.trim() || !newUserEmail.trim()) return;
 
     const cleanEmail = newUserEmail.trim().toLowerCase();
-    if (registeredUsers.some(u => u.email.toLowerCase() === cleanEmail)) {
-      alert('A user with this email address is already registered.');
-      return;
+    const token = localStorage.getItem('pharmora_auth_token');
+    const passcode = localStorage.getItem('pharmora_admin_passcode') || 'Turaabpharmora2026';
+
+    try {
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+        'X-Admin-Passcode': passcode
+      };
+      if (token) {
+        headers['Authorization'] = `Bearer ${token}`;
+      }
+      const res = await fetch('/api/admin/users', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          name: newUserName.trim(),
+          email: cleanEmail,
+          phone: newUserPhone.trim(),
+          password: newUserPassword || 'Pharmora2026!',
+          role: newUserRole,
+          level: newUserLevel.trim() || 'Pharmacy Student',
+          status: newUserStatus
+        })
+      });
+
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || 'Failed to provision user record.');
+      }
+
+      if (data.user) {
+        setRegisteredUsers(prev => [data.user, ...prev]);
+      }
+      fetchAdminUsers();
+
+      setNewUserName('');
+      setNewUserEmail('');
+      setNewUserPhone('');
+      setNewUserPassword('Pharmora2026!');
+      setShowAddUserModal(false);
+    } catch (err: any) {
+      alert(err.message || 'Failed to create user.');
     }
-
-    const newUserObj: RegisteredUser = {
-      id: `usr-${Date.now()}`,
-      name: newUserName.trim(),
-      email: cleanEmail,
-      role: newUserRole,
-      level: newUserLevel.trim() || 'Pharmacy Student',
-      registeredAt: new Date().toISOString(),
-      lastActiveAt: new Date().toISOString(),
-      usageCount: 0,
-      status: newUserStatus
-    };
-
-    setRegisteredUsers(prev => [newUserObj, ...prev]);
-    setNewUserName('');
-    setNewUserEmail('');
-    setShowAddUserModal(false);
   };
 
   const handleExportUsersCSV = () => {
-    const headers = 'ID,Name,Email,Role,Academic Level,Registered At,Last Active At,Usage Count,Status,Is Demo\n';
+    const headers = 'ID,Name,Email,Phone,Role,Academic Level,Registered At,Last Login At,Last Active At,Usage Count,Status,Is Demo\n';
     const rows = registeredUsers.map(u => 
-      `"${u.id}","${u.name.replace(/"/g, '""')}","${u.email}","${u.role}","${u.level}","${u.registeredAt}","${u.lastActiveAt || u.registeredAt}","${u.usageCount || 0}","${u.status}","${u.isDemo ? 'Yes' : 'No'}"`
+      `"${u.id}","${(u.name || '').replace(/"/g, '""')}","${u.email}","${(u.phone || '').replace(/"/g, '""')}","${u.role}","${u.level}","${u.registeredAt}","${u.lastLoginAt || ''}","${u.lastActiveAt || u.registeredAt}","${u.usageCount || 0}","${u.status}","${u.isDemo ? 'Yes' : 'No'}"`
     ).join('\n');
 
     const blob = new Blob([headers + rows], { type: 'text/csv;charset=utf-8;' });
@@ -1010,12 +1281,31 @@ export default function App() {
     setAuthName('');
     setAuthEmail('');
     setAuthPassword('');
+    setAuthPhone('');
     setAuthError(null);
+    setAuthSuccessMsg(null);
   };
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
+    try {
+      await logoutFromFirebase();
+    } catch (e) {}
+    const token = localStorage.getItem('pharmora_auth_token');
+    localStorage.removeItem('pharmora_auth_token');
     localStorage.removeItem('pharmora_user');
     setUser(null);
+    setIsAdminUnlocked(false);
+    setShowAdminDashboard(false);
+    setShowProfileMenu(false);
+
+    if (token) {
+      try {
+        await fetch('/api/auth/logout', {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${token}` }
+        });
+      } catch (e) {}
+    }
   };
 
   // Spaced Repetition MCQ Practice
@@ -1844,23 +2134,31 @@ Format your entire evaluation response cleanly using standard headings, bullet p
               <span className="font-mono text-slate-700 tracking-tight font-medium">{watClockStr}</span>
             </span>
 
-            {/* Quick Admin Dashboard Access Trigger */}
-            <button
-              onClick={() => {
-                if (user?.email === 'admin@pharmora.edu' || isAdminUnlocked) {
-                  setShowAdminDashboard(true);
-                } else {
-                  setAuthTab('login');
-                  setShowAuthModal(true);
-                  setShowDemoPasscodePrompt(true);
-                }
-              }}
-              title="Hidden Admin Dashboard Registry"
-              className="p-2 rounded-xl text-slate-400 hover:text-teal-600 hover:bg-teal-50/80 transition border border-slate-200/60 hover:border-teal-200 cursor-pointer flex items-center gap-1 text-xs font-semibold"
-            >
-              <ShieldCheck className="w-4 h-4 text-teal-600" />
-              <span className="hidden sm:inline text-[11px] font-bold text-slate-600">Admin</span>
-            </button>
+            {/* Cloud Firestore & Firebase Auth Connected Indicator */}
+            <span className="hidden lg:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium bg-emerald-50 text-emerald-800 border border-emerald-200 shadow-3xs select-none" title="Connected to Google Firebase Authentication & Cloud Firestore (useful-sunset-mfs6l)">
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
+              <span>Firebase Cloud</span>
+            </span>
+
+            {/* Quick Admin Dashboard Access Trigger - Retained for admin accounts or unauthenticated guests */}
+            {(!user || isUserAdmin) && (
+              <button
+                onClick={() => {
+                  if (isUserAdmin || isAdminUnlocked) {
+                    setShowAdminDashboard(true);
+                  } else {
+                    setAuthTab('login');
+                    setShowAuthModal(true);
+                    setShowDemoPasscodePrompt(true);
+                  }
+                }}
+                title="Admin Dashboard Registry"
+                className="p-2 rounded-xl text-slate-400 hover:text-teal-600 hover:bg-teal-50/80 transition border border-slate-200/60 hover:border-teal-200 cursor-pointer flex items-center gap-1 text-xs font-semibold"
+              >
+                <ShieldCheck className="w-4 h-4 text-teal-600" />
+                <span className="hidden sm:inline text-[11px] font-bold text-slate-600">Admin</span>
+              </button>
+            )}
 
             {/* Personalized Login / Signup Button */}
             {user ? (
@@ -1904,22 +2202,24 @@ Format your entire evaluation response cleanly using standard headings, bullet p
                     </p>
                   </div>
 
-                  {/* Hidden Admin Dashboard link in profile dropdown */}
-                  <button
-                    onClick={() => {
-                      setShowProfileMenu(false);
-                      setShowAdminDashboard(true);
-                    }}
-                    className="w-full flex items-center justify-between text-left px-3 py-2 text-xs font-bold text-teal-800 bg-teal-50 hover:bg-teal-100 rounded-xl transition mt-1.5 border border-teal-200 shadow-2xs cursor-pointer"
-                  >
-                    <span className="flex items-center gap-1.5">
-                      <ShieldCheck className="w-3.5 h-3.5 text-teal-600 shrink-0" />
-                      <span>Admin Registry</span>
-                    </span>
-                    <span className="px-1.5 py-0.5 text-[9px] bg-teal-600 text-white rounded-md font-mono font-bold">
-                      {registeredUsers.length}
-                    </span>
-                  </button>
+                  {/* Admin Registry button in profile dropdown - Removed on regular user account and retained on admin account */}
+                  {isUserAdmin && (
+                    <button
+                      onClick={() => {
+                        setShowProfileMenu(false);
+                        setShowAdminDashboard(true);
+                      }}
+                      className="w-full flex items-center justify-between text-left px-3 py-2 text-xs font-bold text-teal-800 bg-teal-50 hover:bg-teal-100 rounded-xl transition mt-1.5 border border-teal-200 shadow-2xs cursor-pointer"
+                    >
+                      <span className="flex items-center gap-1.5">
+                        <ShieldCheck className="w-3.5 h-3.5 text-teal-600 shrink-0" />
+                        <span>Admin Registry</span>
+                      </span>
+                      <span className="px-1.5 py-0.5 text-[9px] bg-teal-600 text-white rounded-md font-mono font-bold">
+                        {registeredUsers.length}
+                      </span>
+                    </button>
+                  )}
 
                   <button
                     onClick={() => {
@@ -5596,7 +5896,7 @@ Format your entire evaluation response cleanly using standard headings, bullet p
         </div>
       )}
 
-      {/* MODAL: PERSONALIZED USER SIGN IN / SIGN UP */}
+      {/* MODAL: PERSONALIZED USER SIGN IN / SIGN UP / FORGOT PASSWORD */}
       {showAuthModal && (
         <div className="fixed inset-0 z-50 overflow-y-auto flex items-center justify-center bg-slate-900/70 p-4 backdrop-blur-xs" id="auth_modal_backdrop">
           <div className="bg-white rounded-2xl max-w-md w-full border border-slate-200 shadow-2xl flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-150" id="auth_modal_card">
@@ -5605,10 +5905,10 @@ Format your entire evaluation response cleanly using standard headings, bullet p
             <div className="px-5 py-4 border-b border-slate-100 bg-slate-50 flex items-center justify-between">
               <div className="flex items-center space-x-2">
                 <div className="p-1.5 bg-teal-600 rounded-lg text-white">
-                  <UserCheck className="w-4 h-4" />
+                  {authTab === 'forgot' ? <KeyRound className="w-4 h-4" /> : <UserCheck className="w-4 h-4" />}
                 </div>
                 <h3 className="font-bold text-slate-900 text-sm sm:text-base">
-                  {authTab === 'login' ? 'Sign In to Pharmora' : 'Create Pharmora Account'}
+                  {authTab === 'login' ? 'Sign In to Pharmora' : authTab === 'signup' ? 'Create Pharmora Account' : 'Reset Account Password'}
                 </h3>
               </div>
               <button
@@ -5624,268 +5924,422 @@ Format your entire evaluation response cleanly using standard headings, bullet p
             </div>
 
             {/* Tab Toggles */}
-            <div className="flex border-b border-slate-100">
-              <button
-                type="button"
-                onClick={() => {
-                  setAuthTab('login');
-                  setAuthError(null);
-                }}
-                className={`flex-1 py-3 text-xs sm:text-sm font-semibold transition text-center ${
-                  authTab === 'login'
-                    ? 'text-teal-700 border-b-2 border-teal-600 bg-teal-50/20'
-                    : 'text-slate-500 hover:text-slate-800'
-                }`}
-              >
-                Sign In
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setAuthTab('signup');
-                  setAuthError(null);
-                }}
-                className={`flex-1 py-3 text-xs sm:text-sm font-semibold transition text-center ${
-                  authTab === 'signup'
-                    ? 'text-teal-700 border-b-2 border-teal-600 bg-teal-50/20'
-                    : 'text-slate-500 hover:text-slate-800'
-                }`}
-              >
-                Register
-              </button>
-            </div>
+            {authTab !== 'forgot' ? (
+              <div className="flex border-b border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAuthTab('login');
+                    setAuthError(null);
+                    setAuthSuccessMsg(null);
+                  }}
+                  className={`flex-1 py-3 text-xs sm:text-sm font-semibold transition text-center cursor-pointer ${
+                    authTab === 'login'
+                      ? 'text-teal-700 border-b-2 border-teal-600 bg-teal-50/20'
+                      : 'text-slate-500 hover:text-slate-800'
+                  }`}
+                >
+                  Sign In
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAuthTab('signup');
+                    setAuthError(null);
+                    setAuthSuccessMsg(null);
+                  }}
+                  className={`flex-1 py-3 text-xs sm:text-sm font-semibold transition text-center cursor-pointer ${
+                    authTab === 'signup'
+                      ? 'text-teal-700 border-b-2 border-teal-600 bg-teal-50/20'
+                      : 'text-slate-500 hover:text-slate-800'
+                  }`}
+                >
+                  Register
+                </button>
+              </div>
+            ) : (
+              <div className="px-5 py-2.5 bg-teal-50/50 border-b border-teal-100/60 flex items-center justify-between text-xs">
+                <span className="text-teal-900 font-semibold flex items-center gap-1.5">
+                  <KeyRound className="w-3.5 h-3.5 text-teal-600" />
+                  Password Recovery Workflow
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAuthTab('login');
+                    setAuthError(null);
+                    setAuthSuccessMsg(null);
+                  }}
+                  className="text-teal-700 hover:text-teal-900 font-bold underline cursor-pointer"
+                >
+                  Back to Sign In
+                </button>
+              </div>
+            )}
 
-            <form onSubmit={handleAuthSubmit} className="p-5 space-y-4">
+            {/* Form Container */}
+            <div className="p-5 space-y-4">
               {authError && (
-                <div className="p-2.5 bg-red-50 border border-red-200 rounded-lg text-red-850 text-xs flex items-center gap-2 font-medium">
+                <div className="p-3 bg-red-50 border border-red-200 rounded-xl text-red-850 text-xs flex items-center gap-2 font-medium">
                   <AlertTriangle className="w-4 h-4 text-red-600 shrink-0" />
                   <span>{authError}</span>
                 </div>
               )}
 
-              {/* Conditional Name Field for Sign Up */}
-              {authTab === 'signup' && (
-                <div className="space-y-1">
-                  <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider">
-                    Full Name
-                  </label>
-                  <div className="relative">
-                    <span className="absolute inset-y-0 left-0 flex items-center pl-3 text-slate-400">
-                      <User className="w-4 h-4" />
-                    </span>
-                    <input
-                      type="text"
-                      required
-                      value={authName}
-                      onChange={(e) => setAuthName(e.target.value)}
-                      placeholder="e.g. Dr. Jane Smith"
-                      className="w-full bg-white border border-slate-250 rounded-xl pl-9 pr-3 py-2 text-xs focus:outline-hidden focus:ring-2 focus:ring-teal-500 placeholder-slate-400 font-semibold"
-                    />
-                  </div>
+              {authSuccessMsg && (
+                <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-emerald-850 text-xs flex items-center gap-2 font-medium">
+                  <CheckCircle className="w-4 h-4 text-emerald-600 shrink-0" />
+                  <span>{authSuccessMsg}</span>
                 </div>
               )}
 
-              {/* Email */}
-              <div className="space-y-1">
-                <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider">
-                  Email Address
-                </label>
-                <div className="relative">
-                  <span className="absolute inset-y-0 left-0 flex items-center pl-3 text-slate-400">
-                    <Mail className="w-4 h-4" />
-                  </span>
-                  <input
-                    type="email"
-                    required
-                    value={authEmail}
-                    onChange={(e) => setAuthEmail(e.target.value)}
-                    placeholder="e.g. student@pharmora.edu"
-                    className="w-full bg-white border border-slate-250 rounded-xl pl-9 pr-3 py-2 text-xs focus:outline-hidden focus:ring-2 focus:ring-teal-500 placeholder-slate-400 font-semibold"
-                  />
-                </div>
-              </div>
+              {/* FORGOT PASSWORD FORM */}
+              {authTab === 'forgot' ? (
+                <div className="space-y-4">
+                  {forgotStep === 1 ? (
+                    <form onSubmit={handleRequestResetCode} className="space-y-4">
+                      <p className="text-xs text-slate-600 leading-relaxed">
+                        Enter your registered account email address. We will generate a secure 6-digit password reset code for verification.
+                      </p>
 
-              {/* Password */}
-              <div className="space-y-1">
-                <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider">
-                  Password
-                </label>
-                <div className="relative">
-                  <span className="absolute inset-y-0 left-0 flex items-center pl-3 text-slate-400">
-                    <Lock className="w-4 h-4" />
-                  </span>
-                  <input
-                    type="password"
-                    required
-                    value={authPassword}
-                    onChange={(e) => setAuthPassword(e.target.value)}
-                    placeholder="••••••••"
-                    className="w-full bg-white border border-slate-250 rounded-xl pl-9 pr-3 py-2 text-xs focus:outline-hidden focus:ring-2 focus:ring-teal-500 placeholder-slate-400"
-                  />
-                </div>
-              </div>
-
-              {/* Additional Personalization Info */}
-              {authTab === 'signup' && (
-                <div className="grid grid-cols-2 gap-3 pt-1">
-                  <div className="space-y-1">
-                    <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider">
-                      Role / Focus
-                    </label>
-                    <select
-                      value={authRole}
-                      onChange={(e) => setAuthRole(e.target.value)}
-                      className="w-full bg-white border border-slate-250 rounded-xl px-2.5 py-2 text-xs focus:outline-hidden focus:ring-2 focus:ring-teal-500 text-slate-700 font-semibold text-ellipsis overflow-hidden cursor-pointer"
-                    >
-                      <optgroup label="Pharmacy & Clinical">
-                        <option value="Pharmacy Student">Pharmacy Student</option>
-                        <option value="Clinical Pharmacist">Clinical Pharmacist</option>
-                        <option value="Faculty Advisor">Faculty Advisor / Educator</option>
-                        <option value="Research Scholar">Research Scholar</option>
-                      </optgroup>
-                      <optgroup label="Other Medical Professionals">
-                        <option value="Medical Doctor / Physician">Medical Doctor / Physician</option>
-                        <option value="Nurse / Nursing Professional">Nurse / Nursing Professional</option>
-                        <option value="Dentist / Dental Specialist">Dentist / Dental Specialist</option>
-                        <option value="Medical Student">Medical Student</option>
-                        <option value="Allied Health Professional">Allied Health Professional</option>
-                      </optgroup>
-                      <optgroup label="Non-Medical & General">
-                        <option value="Non-Medical Professional">Non-Medical Professional</option>
-                        <option value="General Learner">General Learner / Independent Scholar</option>
-                        <option value="Other / General Interest">Other / General Interest</option>
-                      </optgroup>
-                    </select>
-                  </div>
-                  <div className="space-y-1">
-                    <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider">
-                      Academic Level
-                    </label>
-                    <input
-                      type="text"
-                      value={authLevel}
-                      onChange={(e) => setAuthLevel(e.target.value)}
-                      placeholder="e.g. Level 500"
-                      className="w-full bg-white border border-slate-250 rounded-xl px-2.5 py-2 text-xs focus:outline-hidden focus:ring-2 focus:ring-teal-500 placeholder-slate-400 font-semibold"
-                    />
-                  </div>
-                </div>
-              )}
-
-              {/* Submit Button */}
-              <button
-                type="submit"
-                className="w-full flex items-center justify-center space-x-1.5 bg-teal-600 hover:bg-teal-700 text-white text-xs sm:text-sm font-bold py-2.5 rounded-xl shadow-xs hover:shadow-md transition cursor-pointer"
-              >
-                <LogIn className="w-4 h-4" />
-                <span>{authTab === 'login' ? 'Sign In' : 'Create Account'}</span>
-              </button>
-
-              {/* Demo Account Quick Links - Restrict to Admin only */}
-              {authTab === 'login' && (
-                <div className="pt-3 border-t border-slate-100 text-center space-y-2">
-                  {isAdminUnlocked || authEmail.trim().toLowerCase() === 'admin@pharmora.edu' ? (
-                    <div className="bg-teal-50/80 border border-teal-200/90 rounded-xl p-3 text-left space-y-2 animate-in fade-in zoom-in-95 duration-150">
-                      <div className="flex items-center justify-between">
-                        <span className="flex items-center gap-1.5 text-[10px] font-bold text-teal-800 uppercase tracking-wider">
-                          <ShieldCheck className="w-3.5 h-3.5 text-teal-600" />
-                          Admin Demo Profiles Unlocked
-                        </span>
-                        <span className="text-[9px] bg-teal-600 text-white font-mono px-1.5 py-0.5 rounded font-bold">ADMIN</span>
-                      </div>
-                      <p className="text-[10px] text-slate-500">Quick-switch into demo test profiles as administrator:</p>
-                      <div className="flex flex-col gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setAuthEmail('admin@pharmora.edu');
-                            setAuthPassword('Turaabpharmora2026');
-                            setAuthRole('Lead Clinical Instructor');
-                            setAuthLevel('Faculty Advisor');
-                            setTimeout(() => {
-                              const mockForm = document.getElementById('auth_modal_card')?.querySelector('form') as HTMLFormElement;
-                              if (mockForm) {
-                                mockForm.dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }));
-                              }
-                            }, 50);
-                          }}
-                          className="text-[11px] font-bold text-slate-800 bg-white hover:bg-teal-100/60 border border-teal-200 py-1.5 px-3 rounded-lg flex items-center justify-between transition cursor-pointer shadow-3xs"
-                        >
-                          <span className="flex items-center gap-1.5">
-                            <span className="w-2 h-2 bg-teal-600 rounded-full animate-pulse"></span>
-                            Dr. Abdul Rahman (Faculty Admin)
+                      <div className="space-y-1">
+                        <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider">
+                          Registered Email Address
+                        </label>
+                        <div className="relative">
+                          <span className="absolute inset-y-0 left-0 flex items-center pl-3 text-slate-400">
+                            <Mail className="w-4 h-4" />
                           </span>
-                          <span className="text-[9px] text-teal-700 font-mono font-semibold">admin@pharmora.edu</span>
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setAuthEmail('student@pharmora.edu');
-                            setAuthPassword('student2026');
-                            setAuthRole('Pharmacy Student');
-                            setAuthLevel('Final Year (Level 500)');
-                            setTimeout(() => {
-                              const mockForm = document.getElementById('auth_modal_card')?.querySelector('form') as HTMLFormElement;
-                              if (mockForm) {
-                                mockForm.dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }));
-                              }
-                            }, 50);
-                          }}
-                          className="text-[11px] font-bold text-slate-800 bg-white hover:bg-teal-100/60 border border-teal-200 py-1.5 px-3 rounded-lg flex items-center justify-between transition cursor-pointer shadow-3xs"
-                        >
-                          <span className="flex items-center gap-1.5">
-                            <span className="w-2 h-2 bg-teal-500 rounded-full"></span>
-                            Amina Bello (Student Demo)
-                          </span>
-                          <span className="text-[9px] text-slate-500 font-mono">student@pharmora.edu</span>
-                        </button>
+                          <input
+                            type="email"
+                            required
+                            value={forgotEmail}
+                            onChange={(e) => setForgotEmail(e.target.value)}
+                            placeholder="e.g. s.jenkins@pharmora.edu"
+                            className="w-full bg-white border border-slate-250 rounded-xl pl-9 pr-3 py-2 text-xs focus:outline-hidden focus:ring-2 focus:ring-teal-500 placeholder-slate-400 font-semibold"
+                          />
+                        </div>
                       </div>
-                    </div>
-                  ) : (
-                    <div className="space-y-2">
+
                       <button
-                        type="button"
-                        onClick={() => {
-                          setShowDemoPasscodePrompt(prev => !prev);
-                          setPasscodeError(null);
-                        }}
-                        className="text-[11px] font-bold text-slate-600 hover:text-teal-700 bg-slate-50 hover:bg-teal-50/60 border border-slate-200 hover:border-teal-200 px-3 py-1.5 rounded-xl transition cursor-pointer inline-flex items-center gap-1.5"
+                        type="submit"
+                        disabled={isAuthLoading}
+                        className="w-full flex items-center justify-center space-x-1.5 bg-teal-600 hover:bg-teal-700 disabled:bg-slate-300 text-white text-xs sm:text-sm font-bold py-2.5 rounded-xl shadow-xs transition cursor-pointer"
                       >
-                        <Lock className="w-3 h-3 text-slate-400" />
-                        <span>Admin Access / Unlock Demo Profiles</span>
+                        {isAuthLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <KeyRound className="w-4 h-4" />}
+                        <span>{isAuthLoading ? 'Generating Code...' : 'Send Reset Code'}</span>
+                      </button>
+                    </form>
+                  ) : (
+                    <form onSubmit={handlePerformPasswordReset} className="space-y-4">
+                      {generatedResetCode && (
+                        <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-900 space-y-1">
+                          <p className="font-bold flex items-center gap-1.5 text-amber-950">
+                            <KeyRound className="w-3.5 h-3.5 text-amber-600" />
+                            Your One-Time Reset Authorization Code:
+                          </p>
+                          <p className="font-mono text-base font-extrabold tracking-widest text-amber-900 bg-white/80 py-1 px-2.5 rounded-lg border border-amber-300 inline-block">
+                            {generatedResetCode}
+                          </p>
+                          <p className="text-[10px] text-amber-700">Enter this 6-digit code below along with your new password.</p>
+                        </div>
+                      )}
+
+                      <div className="space-y-1">
+                        <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider">
+                          6-Digit Reset Code
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          value={forgotCode}
+                          onChange={(e) => setForgotCode(e.target.value)}
+                          placeholder="e.g. 123456"
+                          className="w-full bg-white border border-slate-250 rounded-xl px-3 py-2 text-xs font-mono font-bold tracking-widest focus:outline-hidden focus:ring-2 focus:ring-teal-500"
+                        />
+                      </div>
+
+                      <div className="space-y-1">
+                        <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider">
+                          New Password (min. 6 characters)
+                        </label>
+                        <div className="relative">
+                          <span className="absolute inset-y-0 left-0 flex items-center pl-3 text-slate-400">
+                            <Lock className="w-4 h-4" />
+                          </span>
+                          <input
+                            type="password"
+                            required
+                            value={forgotNewPassword}
+                            onChange={(e) => setForgotNewPassword(e.target.value)}
+                            placeholder="••••••••"
+                            className="w-full bg-white border border-slate-250 rounded-xl pl-9 pr-3 py-2 text-xs focus:outline-hidden focus:ring-2 focus:ring-teal-500 placeholder-slate-400"
+                          />
+                        </div>
+                      </div>
+
+                      <button
+                        type="submit"
+                        disabled={isAuthLoading}
+                        className="w-full flex items-center justify-center space-x-1.5 bg-teal-600 hover:bg-teal-700 disabled:bg-slate-300 text-white text-xs sm:text-sm font-bold py-2.5 rounded-xl shadow-xs transition cursor-pointer"
+                      >
+                        {isAuthLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle className="w-4 h-4" />}
+                        <span>{isAuthLoading ? 'Updating Password...' : 'Save New Password & Sign In'}</span>
                       </button>
 
-                      {showDemoPasscodePrompt && (
-                        <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl text-left space-y-2 animate-in fade-in duration-150">
-                          <p className="text-[10px] font-bold text-slate-700">Enter Admin Passcode to view Demo Profiles:</p>
-                          {passcodeError && (
-                            <p className="text-[10px] text-red-600 font-semibold bg-red-50 p-1.5 rounded border border-red-100">{passcodeError}</p>
-                          )}
-                          <div className="flex gap-2">
-                            <input
-                              type="password"
-                              value={adminPasscode}
-                              onChange={(e) => setAdminPasscode(e.target.value)}
-                              placeholder="Enter Admin Passkey"
-                              className="flex-1 bg-white border border-slate-250 rounded-lg px-2.5 py-1.5 text-xs font-mono focus:outline-hidden focus:ring-1 focus:ring-teal-500"
-                            />
+                      <div className="text-center pt-1">
+                        <button
+                          type="button"
+                          onClick={() => setForgotStep(1)}
+                          className="text-[11px] text-slate-500 hover:text-slate-700 font-semibold cursor-pointer underline"
+                        >
+                          Need another reset code?
+                        </button>
+                      </div>
+                    </form>
+                  )}
+                </div>
+              ) : (
+                /* LOGIN / REGISTER FORM */
+                <form onSubmit={handleAuthSubmit} className="space-y-4">
+                  {/* Conditional Name Field for Sign Up */}
+                  {authTab === 'signup' && (
+                    <div className="space-y-1">
+                      <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider">
+                        Full Name *
+                      </label>
+                      <div className="relative">
+                        <span className="absolute inset-y-0 left-0 flex items-center pl-3 text-slate-400">
+                          <User className="w-4 h-4" />
+                        </span>
+                        <input
+                          type="text"
+                          required
+                          value={authName}
+                          onChange={(e) => setAuthName(e.target.value)}
+                          placeholder="e.g. Dr. Jane Smith"
+                          className="w-full bg-white border border-slate-250 rounded-xl pl-9 pr-3 py-2 text-xs focus:outline-hidden focus:ring-2 focus:ring-teal-500 placeholder-slate-400 font-semibold"
+                        />
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Email */}
+                  <div className="space-y-1">
+                    <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider">
+                      Email Address *
+                    </label>
+                    <div className="relative">
+                      <span className="absolute inset-y-0 left-0 flex items-center pl-3 text-slate-400">
+                        <Mail className="w-4 h-4" />
+                      </span>
+                      <input
+                        type="email"
+                        required
+                        value={authEmail}
+                        onChange={(e) => setAuthEmail(e.target.value)}
+                        placeholder="e.g. student@pharmora.edu"
+                        className="w-full bg-white border border-slate-250 rounded-xl pl-9 pr-3 py-2 text-xs focus:outline-hidden focus:ring-2 focus:ring-teal-500 placeholder-slate-400 font-semibold"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Password */}
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between">
+                      <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider">
+                        Password *
+                      </label>
+                      {authTab === 'login' && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setForgotEmail(authEmail);
+                            setAuthTab('forgot');
+                            setForgotStep(1);
+                            setAuthError(null);
+                            setAuthSuccessMsg(null);
+                          }}
+                          className="text-[11px] text-teal-700 hover:text-teal-800 font-bold cursor-pointer hover:underline"
+                        >
+                          Forgot Password?
+                        </button>
+                      )}
+                    </div>
+                    <div className="relative">
+                      <span className="absolute inset-y-0 left-0 flex items-center pl-3 text-slate-400">
+                        <Lock className="w-4 h-4" />
+                      </span>
+                      <input
+                        type="password"
+                        required
+                        value={authPassword}
+                        onChange={(e) => setAuthPassword(e.target.value)}
+                        placeholder="••••••••"
+                        className="w-full bg-white border border-slate-250 rounded-xl pl-9 pr-3 py-2 text-xs focus:outline-hidden focus:ring-2 focus:ring-teal-500 placeholder-slate-400"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Additional Personalization Info for Sign Up */}
+                  {authTab === 'signup' && (
+                    <div className="grid grid-cols-2 gap-3 pt-1">
+                      <div className="space-y-1">
+                        <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider">
+                          Role / Focus
+                        </label>
+                        <select
+                          value={authRole}
+                          onChange={(e) => setAuthRole(e.target.value)}
+                          className="w-full bg-white border border-slate-250 rounded-xl px-2.5 py-2 text-xs focus:outline-hidden focus:ring-2 focus:ring-teal-500 text-slate-700 font-semibold text-ellipsis overflow-hidden cursor-pointer"
+                        >
+                          <optgroup label="Pharmacy & Clinical">
+                            <option value="Pharmacy Student">Pharmacy Student</option>
+                            <option value="Clinical Pharmacist">Clinical Pharmacist</option>
+                            <option value="Faculty Advisor">Faculty Advisor / Educator</option>
+                            <option value="Research Scholar">Research Scholar</option>
+                          </optgroup>
+                          <optgroup label="Other Medical Professionals">
+                            <option value="Medical Doctor / Physician">Medical Doctor / Physician</option>
+                            <option value="Nurse / Nursing Professional">Nurse / Nursing Professional</option>
+                            <option value="Dentist / Dental Specialist">Dentist / Dental Specialist</option>
+                            <option value="Medical Student">Medical Student</option>
+                            <option value="Allied Health Professional">Allied Health Professional</option>
+                          </optgroup>
+                          <optgroup label="Non-Medical & General">
+                            <option value="Non-Medical Professional">Non-Medical Professional</option>
+                            <option value="General Learner">General Learner / Independent Scholar</option>
+                            <option value="Other / General Interest">Other / General Interest</option>
+                          </optgroup>
+                        </select>
+                      </div>
+                      <div className="space-y-1">
+                        <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider">
+                          Academic Level
+                        </label>
+                        <input
+                          type="text"
+                          value={authLevel}
+                          onChange={(e) => setAuthLevel(e.target.value)}
+                          placeholder="e.g. Level 500"
+                          className="w-full bg-white border border-slate-250 rounded-xl px-2.5 py-2 text-xs focus:outline-hidden focus:ring-2 focus:ring-teal-500 placeholder-slate-400 font-semibold"
+                        />
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Submit Button */}
+                  <button
+                    type="submit"
+                    disabled={isAuthLoading}
+                    className="w-full flex items-center justify-center space-x-1.5 bg-teal-600 hover:bg-teal-700 disabled:bg-slate-300 text-white text-xs sm:text-sm font-bold py-2.5 rounded-xl shadow-xs hover:shadow-md transition cursor-pointer"
+                  >
+                    {isAuthLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <LogIn className="w-4 h-4" />}
+                    <span>
+                      {isAuthLoading
+                        ? 'Authenticating...'
+                        : authTab === 'login'
+                        ? 'Sign In'
+                        : 'Create Account & Sign In'}
+                    </span>
+                  </button>
+
+                  {/* Demo Account Quick Links - Restrict to Admin only */}
+                  {authTab === 'login' && (
+                    <div className="pt-3 border-t border-slate-100 text-center space-y-2">
+                      {isAdminUnlocked || authEmail.trim().toLowerCase() === 'admin@pharmora.edu' ? (
+                        <div className="bg-teal-50/80 border border-teal-200/90 rounded-xl p-3 text-left space-y-2 animate-in fade-in zoom-in-95 duration-150">
+                          <div className="flex items-center justify-between">
+                            <span className="flex items-center gap-1.5 text-[10px] font-bold text-teal-800 uppercase tracking-wider">
+                              <ShieldCheck className="w-3.5 h-3.5 text-teal-600" />
+                              Admin Demo Profiles Unlocked
+                            </span>
+                            <span className="text-[9px] bg-teal-600 text-white font-mono px-1.5 py-0.5 rounded font-bold">ADMIN</span>
+                          </div>
+                          <p className="text-[10px] text-slate-500">Quick-switch into demo test profiles as administrator:</p>
+                          <div className="flex flex-col gap-1.5">
                             <button
                               type="button"
-                              onClick={handleVerifyAdminPasscode}
-                              className="bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold px-3 py-1.5 rounded-lg transition cursor-pointer"
+                              onClick={() => {
+                                setAuthEmail('admin@pharmora.edu');
+                                setAuthPassword('Turaabpharmora2026');
+                                setAuthRole('Lead Clinical Instructor');
+                                setAuthLevel('Faculty Advisor');
+                              }}
+                              className="text-[11px] font-bold text-slate-800 bg-white hover:bg-teal-100/60 border border-teal-200 py-1.5 px-3 rounded-lg flex items-center justify-between transition cursor-pointer shadow-3xs"
                             >
-                              Unlock
+                              <span className="flex items-center gap-1.5">
+                                <span className="w-2 h-2 bg-teal-600 rounded-full animate-pulse"></span>
+                                Dr. Abdul Rahman (Faculty Admin)
+                              </span>
+                              <span className="text-[9px] text-teal-700 font-mono font-semibold">admin@pharmora.edu</span>
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setAuthEmail('student@pharmora.edu');
+                                setAuthPassword('student2026');
+                                setAuthRole('Pharmacy Student');
+                                setAuthLevel('Final Year (Level 500)');
+                              }}
+                              className="text-[11px] font-bold text-slate-800 bg-white hover:bg-teal-100/60 border border-teal-200 py-1.5 px-3 rounded-lg flex items-center justify-between transition cursor-pointer shadow-3xs"
+                            >
+                              <span className="flex items-center gap-1.5">
+                                <span className="w-2 h-2 bg-teal-500 rounded-full"></span>
+                                Amina Bello (Student Demo)
+                              </span>
+                              <span className="text-[9px] text-slate-500 font-mono">student@pharmora.edu</span>
                             </button>
                           </div>
-                          <p className="text-[9px] text-slate-400 italic">Passcode is restricted to lead clinical instructors & platform admins.</p>
+                        </div>
+                      ) : (
+                        <div className="space-y-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setShowDemoPasscodePrompt(prev => !prev);
+                              setPasscodeError(null);
+                            }}
+                            className="text-[11px] font-bold text-slate-600 hover:text-teal-700 bg-slate-50 hover:bg-teal-50/60 border border-slate-200 hover:border-teal-200 px-3 py-1.5 rounded-xl transition cursor-pointer inline-flex items-center gap-1.5"
+                          >
+                            <Lock className="w-3 h-3 text-slate-400" />
+                            <span>Admin Access / Unlock Demo Profiles</span>
+                          </button>
+
+                          {showDemoPasscodePrompt && (
+                            <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl text-left space-y-2 animate-in fade-in duration-150">
+                              <p className="text-[10px] font-bold text-slate-700">Enter Admin Passcode to view Demo Profiles:</p>
+                              {passcodeError && (
+                                <p className="text-[10px] text-red-600 font-semibold bg-red-50 p-1.5 rounded border border-red-100">{passcodeError}</p>
+                              )}
+                              <div className="flex gap-2">
+                                <input
+                                  type="password"
+                                  value={adminPasscode}
+                                  onChange={(e) => setAdminPasscode(e.target.value)}
+                                  placeholder="Enter Admin Passkey"
+                                  className="flex-1 bg-white border border-slate-250 rounded-lg px-2.5 py-1.5 text-xs font-mono focus:outline-hidden focus:ring-1 focus:ring-teal-500"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={handleVerifyAdminPasscode}
+                                  className="bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold px-3 py-1.5 rounded-lg transition cursor-pointer"
+                                >
+                                  Unlock
+                                </button>
+                              </div>
+                              <p className="text-[9px] text-slate-400 italic">Passcode is restricted to lead clinical instructors & platform admins.</p>
+                            </div>
+                          )}
                         </div>
                       )}
                     </div>
                   )}
-                </div>
+                </form>
               )}
-            </form>
+            </div>
+
           </div>
         </div>
       )}
@@ -5906,12 +6360,13 @@ Format your entire evaluation response cleanly using standard headings, bullet p
                     <h3 className="font-bold text-white text-base sm:text-lg tracking-tight">
                       Pharmora Admin Portal
                     </h3>
-                    <span className="px-2 py-0.5 text-[10px] font-mono font-bold bg-teal-500/30 text-teal-200 rounded-full border border-teal-400/30">
-                      HIDDEN REGISTRY
+                    <span className="flex items-center gap-1 px-2 py-0.5 text-[10px] font-mono font-bold bg-teal-500/30 text-teal-200 rounded-full border border-teal-400/30">
+                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
+                      LIVE SYNC ACTIVE
                     </span>
                   </div>
                   <p className="text-xs text-slate-300 mt-0.5">
-                    Live user registration database & student management console
+                    Real-time user registration database, active sessions & management console
                   </p>
                 </div>
               </div>
@@ -5919,11 +6374,20 @@ Format your entire evaluation response cleanly using standard headings, bullet p
               <div className="flex items-center gap-2">
                 <button
                   type="button"
+                  onClick={fetchAdminUsers}
+                  title="Sync and refresh users list from database"
+                  className="flex items-center gap-1.5 bg-teal-600/30 hover:bg-teal-600/50 text-teal-200 border border-teal-400/40 text-xs font-bold px-3 py-1.5 rounded-lg transition shadow-xs cursor-pointer"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${isAdminLoading ? 'animate-spin' : ''}`} />
+                  <span>{isAdminLoading ? 'Syncing...' : 'Sync Database'}</span>
+                </button>
+                <button
+                  type="button"
                   onClick={handleExportUsersJSON}
                   className="hidden sm:flex items-center gap-1.5 bg-slate-800 hover:bg-slate-700 text-teal-300 border border-teal-500/30 text-xs font-bold px-3 py-1.5 rounded-lg transition shadow-xs cursor-pointer"
                 >
                   <FileText className="w-3.5 h-3.5" />
-                  <span>Export JSON</span>
+                  <span>JSON</span>
                 </button>
                 <button
                   type="button"
@@ -5931,7 +6395,7 @@ Format your entire evaluation response cleanly using standard headings, bullet p
                   className="hidden sm:flex items-center gap-1.5 bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold px-3 py-1.5 rounded-lg transition shadow-xs cursor-pointer"
                 >
                   <FileSpreadsheet className="w-3.5 h-3.5" />
-                  <span>Export CSV</span>
+                  <span>CSV</span>
                 </button>
                 <button
                   type="button"
@@ -5962,7 +6426,7 @@ Format your entire evaluation response cleanly using standard headings, bullet p
                     <Users className="w-4 h-4 text-teal-600" />
                   </div>
                   <p className="text-2xl font-extrabold text-slate-900 mt-1">{registeredUsers.length}</p>
-                  <p className="text-[10px] text-teal-600 font-medium mt-0.5">Active platform registrations</p>
+                  <p className="text-[10px] text-teal-600 font-medium mt-0.5">Persisted in system DB</p>
                 </div>
 
                 <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-2xs">
@@ -5978,18 +6442,18 @@ Format your entire evaluation response cleanly using standard headings, bullet p
 
                 <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-2xs">
                   <div className="flex items-center justify-between text-slate-500">
-                    <span className="text-[11px] font-bold uppercase tracking-wider">Clinicians & Professionals</span>
+                    <span className="text-[11px] font-bold uppercase tracking-wider">Clinicians & Staff</span>
                     <Stethoscope className="w-4 h-4 text-indigo-600" />
                   </div>
                   <p className="text-2xl font-extrabold text-slate-900 mt-1">
                     {registeredUsers.filter(u => u.role.toLowerCase().includes('doctor') || u.role.toLowerCase().includes('physician') || u.role.toLowerCase().includes('nurse') || u.role.toLowerCase().includes('pharmacist') || u.role.toLowerCase().includes('faculty') || u.role.toLowerCase().includes('professional') || u.role.toLowerCase().includes('scholar')).length}
                   </p>
-                  <p className="text-[10px] text-indigo-600 font-medium mt-0.5">Medical, Allied & Non-Medical</p>
+                  <p className="text-[10px] text-indigo-600 font-medium mt-0.5">Medical & Academic</p>
                 </div>
 
                 <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-2xs">
                   <div className="flex items-center justify-between text-slate-500">
-                    <span className="text-[11px] font-bold uppercase tracking-wider">Status</span>
+                    <span className="text-[11px] font-bold uppercase tracking-wider">Account Status</span>
                     <Activity className="w-4 h-4 text-amber-500" />
                   </div>
                   <p className="text-2xl font-extrabold text-slate-900 mt-1">
@@ -6011,12 +6475,12 @@ Format your entire evaluation response cleanly using standard headings, bullet p
                     type="text"
                     value={adminUserSearch}
                     onChange={(e) => setAdminUserSearch(e.target.value)}
-                    placeholder="Search registered users by name or email..."
+                    placeholder="Search users by name, email, or role..."
                     className="w-full bg-slate-50 border border-slate-250 rounded-xl pl-9 pr-3 py-2 text-xs focus:outline-hidden focus:ring-2 focus:ring-teal-500 font-medium"
                   />
                 </div>
 
-                <div className="flex items-center gap-2 w-full sm:w-auto">
+                <div className="flex items-center gap-3 w-full sm:w-auto">
                   <div className="flex items-center gap-1.5 text-xs text-slate-500 font-semibold shrink-0">
                     <Filter className="w-3.5 h-3.5 text-slate-400" />
                     <span>Role:</span>
@@ -6026,7 +6490,7 @@ Format your entire evaluation response cleanly using standard headings, bullet p
                     onChange={(e) => setAdminRoleFilter(e.target.value)}
                     className="bg-slate-50 border border-slate-250 rounded-xl px-3 py-2 text-xs font-semibold text-slate-700 focus:outline-hidden focus:ring-2 focus:ring-teal-500 w-full sm:w-auto cursor-pointer"
                   >
-                    <option value="ALL">All Roles & Categories</option>
+                    <option value="ALL">All Roles</option>
                     <optgroup label="Pharmacy & Clinical">
                       <option value="Pharmacy Student">Pharmacy Student</option>
                       <option value="Clinical Pharmacist">Clinical Pharmacist</option>
@@ -6046,6 +6510,16 @@ Format your entire evaluation response cleanly using standard headings, bullet p
                       <option value="Other / General Interest">Other / General Interest</option>
                     </optgroup>
                   </select>
+
+                  <select
+                    value={adminStatusFilter}
+                    onChange={(e) => setAdminStatusFilter(e.target.value as any)}
+                    className="bg-slate-50 border border-slate-250 rounded-xl px-3 py-2 text-xs font-semibold text-slate-700 focus:outline-hidden focus:ring-2 focus:ring-teal-500 cursor-pointer"
+                  >
+                    <option value="ALL">All Statuses</option>
+                    <option value="Active">Active Only</option>
+                    <option value="Suspended">Suspended Only</option>
+                  </select>
                 </div>
               </div>
 
@@ -6059,7 +6533,7 @@ Format your entire evaluation response cleanly using standard headings, bullet p
                         <th className="py-3 px-4">Email Address</th>
                         <th className="py-3 px-4">Role & Level</th>
                         <th className="py-3 px-4">Registration Date</th>
-                        <th className="py-3 px-4">Activity & Usage</th>
+                        <th className="py-3 px-4">Last Login & Activity</th>
                         <th className="py-3 px-4">Status</th>
                         <th className="py-3 px-4 text-right">Actions</th>
                       </tr>
@@ -6067,9 +6541,14 @@ Format your entire evaluation response cleanly using standard headings, bullet p
                     <tbody className="divide-y divide-slate-150 text-xs">
                       {registeredUsers
                         .filter(u => {
-                          const matchesSearch = u.name.toLowerCase().includes(adminUserSearch.toLowerCase()) || u.email.toLowerCase().includes(adminUserSearch.toLowerCase());
+                          const query = adminUserSearch.toLowerCase().trim();
+                          const matchesSearch = !query || 
+                            u.name.toLowerCase().includes(query) || 
+                            u.email.toLowerCase().includes(query) ||
+                            (u.phone && u.phone.toLowerCase().includes(query));
                           const matchesRole = adminRoleFilter === 'ALL' || u.role === adminRoleFilter;
-                          return matchesSearch && matchesRole;
+                          const matchesStatus = adminStatusFilter === 'ALL' || u.status === adminStatusFilter;
+                          return matchesSearch && matchesRole && matchesStatus;
                         })
                         .map((registeredUser) => (
                           <tr key={registeredUser.id} className="hover:bg-teal-50/30 transition">
@@ -6090,8 +6569,16 @@ Format your entire evaluation response cleanly using standard headings, bullet p
                               </div>
                             </td>
 
-                            <td className="py-3 px-4 font-mono text-slate-700 text-[11px]">
-                              {registeredUser.email}
+                            <td className="py-3 px-4">
+                              <p className="font-mono text-slate-800 text-[11px] font-medium">{registeredUser.email}</p>
+                              {registeredUser.phone ? (
+                                <p className="text-[10px] text-slate-500 flex items-center gap-1 mt-0.5 font-mono">
+                                  <Phone className="w-2.5 h-2.5 text-slate-400" />
+                                  {registeredUser.phone}
+                                </p>
+                              ) : (
+                                <p className="text-[10px] text-slate-300 italic">No phone recorded</p>
+                              )}
                             </td>
 
                             <td className="py-3 px-4">
@@ -6110,14 +6597,26 @@ Format your entire evaluation response cleanly using standard headings, bullet p
                             </td>
 
                             <td className="py-3 px-4">
-                              <div className="flex flex-col gap-0.5 text-[11px]">
-                                <span className="font-semibold text-teal-800">
-                                  {registeredUser.usageCount || 0} features used
-                                </span>
-                                <span className="text-[10px] text-slate-500">
-                                  Last active: {registeredUser.lastActiveAt ? new Date(registeredUser.lastActiveAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : 'Recently'}
-                                </span>
-                              </div>
+                              {(() => {
+                                const lastActiveTime = registeredUser.lastActiveAt ? new Date(registeredUser.lastActiveAt).getTime() : (registeredUser.lastLoginAt ? new Date(registeredUser.lastLoginAt).getTime() : 0);
+                                const isRecent = (Date.now() - lastActiveTime) < (30 * 60 * 1000); // within 30 min
+                                return (
+                                  <div className="flex flex-col gap-0.5 text-[11px]">
+                                    <div className="flex items-center gap-1.5 font-semibold text-teal-800">
+                                      {isRecent && (
+                                        <span className="inline-flex items-center gap-1 px-1.5 py-0.2 text-[9px] bg-emerald-100 text-emerald-800 rounded font-bold">
+                                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-ping"></span>
+                                          Active Now
+                                        </span>
+                                      )}
+                                      <span>{registeredUser.usageCount || 0} actions</span>
+                                    </div>
+                                    <span className="text-[10px] text-slate-500">
+                                      Last login: {registeredUser.lastLoginAt ? new Date(registeredUser.lastLoginAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : 'Initial registration'}
+                                    </span>
+                                  </div>
+                                );
+                              })()}
                             </td>
 
                             <td className="py-3 px-4">
@@ -6234,6 +6733,34 @@ Format your entire evaluation response cleanly using standard headings, bullet p
                   placeholder="e.g. s.jenkins@pharmora.edu"
                   className="w-full bg-white border border-slate-250 rounded-xl px-3 py-2 text-xs focus:outline-hidden focus:ring-2 focus:ring-teal-500 font-mono"
                 />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">
+                    Phone Number
+                  </label>
+                  <input
+                    type="tel"
+                    value={newUserPhone}
+                    onChange={(e) => setNewUserPhone(e.target.value)}
+                    placeholder="e.g. +234..."
+                    className="w-full bg-white border border-slate-250 rounded-xl px-3 py-2 text-xs focus:outline-hidden focus:ring-2 focus:ring-teal-500"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">
+                    Initial Password
+                  </label>
+                  <input
+                    type="text"
+                    value={newUserPassword}
+                    onChange={(e) => setNewUserPassword(e.target.value)}
+                    placeholder="Password"
+                    className="w-full bg-white border border-slate-250 rounded-xl px-3 py-2 text-xs font-mono focus:outline-hidden focus:ring-2 focus:ring-teal-500"
+                  />
+                </div>
               </div>
 
               <div className="grid grid-cols-2 gap-3">

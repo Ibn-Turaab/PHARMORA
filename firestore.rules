@@ -1,0 +1,51 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    
+    // Connection health check
+    match /test/{docId} {
+      allow read, write: if true;
+    }
+
+    // Helper functions
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isAuthenticated() && (
+        request.auth.token.email == 'mastabdulrahman@gmail.com' ||
+        request.auth.token.email == 'admin@pharmora.edu' ||
+        (exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+         (get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin' ||
+          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'Institutional Administrator'))
+      );
+    }
+
+    // Users Collection
+    match /users/{userId} {
+      // Authenticated users can read directory / profiles
+      allow read: if isAuthenticated();
+      // User can create their own document on registration
+      allow create: if isOwner(userId);
+      // User can update their own profile; admins can update status/roles
+      allow update: if isOwner(userId) || isAdmin();
+      // Only admins can delete user records
+      allow delete: if isAdmin();
+    }
+
+    // Activity Logs Collection
+    match /activityLogs/{logId} {
+      // Authenticated users and administrators can view activity logs
+      allow read: if isAuthenticated();
+      // Any authenticated user can append non-sensitive action logs
+      allow create: if isAuthenticated();
+      // Only administrators can prune or modify audit logs
+      allow update, delete: if isAdmin();
+    }
+  }
+}

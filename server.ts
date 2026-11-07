@@ -7,6 +7,22 @@ import fs from 'fs';
 import os from 'os';
 // @ts-ignore
 import officeParser from 'officeparser';
+import {
+  createUser,
+  findUserByEmail,
+  findUserById,
+  getAllUsers,
+  generateToken,
+  verifyToken,
+  verifyPassword,
+  updateUserLastLogin,
+  incrementUserUsage,
+  updateUserStatus,
+  deleteUser,
+  createPasswordResetCode,
+  verifyAndResetPassword,
+  sanitizeUser
+} from './server/authDb';
 
 dotenv.config();
 
@@ -99,6 +115,335 @@ app.get('/api/health', (req, res) => {
     geminiConfigured: hasKey,
     timestamp: new Date().toISOString()
   });
+});
+
+// ==========================================
+// AUTHENTICATION & USER MANAGEMENT ENDPOINTS
+// ==========================================
+
+// Helper middleware to authenticate any logged in user
+function authenticateUser(req: express.Request, res: express.Response, next: express.NextFunction) {
+  const authHeader = req.headers.authorization;
+  if (!authHeader || !authHeader.startsWith('Bearer ')) {
+    return res.status(401).json({ error: 'Authentication required. No token provided.' });
+  }
+
+  const token = authHeader.split(' ')[1];
+  const payload = verifyToken(token);
+  if (!payload) {
+    return res.status(401).json({ error: 'Session expired or invalid token. Please log in again.' });
+  }
+
+  const user = findUserById(payload.userId);
+  if (!user) {
+    return res.status(401).json({ error: 'User account not found.' });
+  }
+
+  if (user.status === 'Suspended') {
+    return res.status(403).json({ error: 'Your account has been suspended. Please contact administrator.' });
+  }
+
+  (req as any).user = user;
+  next();
+}
+
+// Helper middleware to enforce strict Admin Role-Based Access Control
+function requireAdmin(req: express.Request, res: express.Response, next: express.NextFunction) {
+  const adminPasscode = req.headers['x-admin-passcode'];
+  if (adminPasscode === 'Turaabpharmora2026') {
+    return next();
+  }
+
+  const authHeader = req.headers.authorization;
+  if (!authHeader || !authHeader.startsWith('Bearer ')) {
+    return res.status(401).json({ error: 'Administrator authentication required.' });
+  }
+
+  const token = authHeader.split(' ')[1];
+  const payload = verifyToken(token);
+  if (!payload) {
+    return res.status(401).json({ error: 'Session expired. Please log in as administrator.' });
+  }
+
+  const user = findUserById(payload.userId);
+  if (!user) {
+    return res.status(401).json({ error: 'Administrator account not found.' });
+  }
+
+  const isAuthorizedAdmin = user.isAdmin || 
+                            user.email.toLowerCase() === 'admin@pharmora.edu' || 
+                            user.role.toLowerCase().includes('instructor');
+
+  if (!isAuthorizedAdmin) {
+    return res.status(403).json({ error: 'Access denied. You do not have administrator permissions to access this resource.' });
+  }
+
+  (req as any).adminUser = user;
+  next();
+}
+
+// 1. REGISTER NEW USER
+app.post('/api/auth/register', (req, res) => {
+  try {
+    const { name, email, password, phone, role, level } = req.body;
+
+    if (!name || !name.trim()) {
+      return res.status(400).json({ error: 'Full name is required.' });
+    }
+    if (!email || !email.trim()) {
+      return res.status(400).json({ error: 'Email address is required.' });
+    }
+    if (!password || password.length < 6) {
+      return res.status(400).json({ error: 'Password must be at least 6 characters long.' });
+    }
+
+    const cleanEmail = email.trim().toLowerCase();
+    const existing = findUserByEmail(cleanEmail);
+    if (existing) {
+      return res.status(400).json({ error: 'An account with this email address is already registered. Please sign in instead.' });
+    }
+
+    const newUser = createUser({
+      name: name.trim(),
+      email: cleanEmail,
+      password: password.trim(),
+      phone: phone ? phone.trim() : '',
+      role: role || 'Pharmacy Student',
+      level: level?.trim() || 'Final Year (Level 500)',
+      isAdmin: cleanEmail === 'admin@pharmora.edu'
+    });
+
+    const token = generateToken({
+      userId: newUser.id,
+      email: newUser.email,
+      isAdmin: newUser.isAdmin,
+      role: newUser.role
+    });
+
+    res.status(201).json({
+      success: true,
+      token,
+      user: sanitizeUser(newUser)
+    });
+  } catch (error: any) {
+    console.error('Error in /api/auth/register:', error);
+    res.status(400).json({ error: error.message || 'Failed to register account.' });
+  }
+});
+
+// 2. LOGIN USER
+app.post('/api/auth/login', (req, res) => {
+  try {
+    const { email, password } = req.body;
+
+    if (!email || !password) {
+      return res.status(400).json({ error: 'Email address and password are required.' });
+    }
+
+    const cleanEmail = email.trim().toLowerCase();
+    const user = findUserByEmail(cleanEmail);
+
+    if (!user) {
+      return res.status(401).json({ error: 'Invalid email or password. Please verify your credentials or register.' });
+    }
+
+    if (!verifyPassword(password.trim(), user.salt, user.passwordHash)) {
+      return res.status(401).json({ error: 'Invalid email or password. Please check your credentials.' });
+    }
+
+    if (user.status === 'Suspended') {
+      return res.status(403).json({ error: 'Your account has been suspended by the administrator. Please contact faculty support.' });
+    }
+
+    const updatedUser = updateUserLastLogin(user.id) || user;
+
+    const token = generateToken({
+      userId: updatedUser.id,
+      email: updatedUser.email,
+      isAdmin: updatedUser.isAdmin,
+      role: updatedUser.role
+    });
+
+    res.json({
+      success: true,
+      token,
+      user: sanitizeUser(updatedUser)
+    });
+  } catch (error: any) {
+    console.error('Error in /api/auth/login:', error);
+    res.status(500).json({ error: error.message || 'Failed to authenticate user.' });
+  }
+});
+
+// 3. GET CURRENT USER PROFILE (SESSION REFRESH)
+app.get('/api/auth/me', authenticateUser, (req, res) => {
+  const user = (req as any).user;
+  res.json({
+    success: true,
+    user: sanitizeUser(user)
+  });
+});
+
+// 4. FORGOT PASSWORD (REQUEST RESET CODE)
+app.post('/api/auth/forgot-password', (req, res) => {
+  try {
+    const { email } = req.body;
+    if (!email || !email.trim()) {
+      return res.status(400).json({ error: 'Please provide your registered email address.' });
+    }
+
+    const cleanEmail = email.trim().toLowerCase();
+    const resetCode = createPasswordResetCode(cleanEmail);
+
+    if (!resetCode) {
+      return res.status(404).json({ error: 'No account found with this email address. Please check your spelling or register.' });
+    }
+
+    res.json({
+      success: true,
+      message: 'Password reset code generated successfully.',
+      resetCode: resetCode // Provided directly for immediate user convenience and simulated email delivery
+    });
+  } catch (error: any) {
+    console.error('Error in /api/auth/forgot-password:', error);
+    res.status(500).json({ error: error.message || 'Failed to process forgot password request.' });
+  }
+});
+
+// 5. RESET PASSWORD WITH CODE
+app.post('/api/auth/reset-password', (req, res) => {
+  try {
+    const { email, resetCode, newPassword } = req.body;
+
+    if (!email || !resetCode || !newPassword) {
+      return res.status(400).json({ error: 'Email, reset code, and new password are required.' });
+    }
+
+    if (newPassword.length < 6) {
+      return res.status(400).json({ error: 'New password must be at least 6 characters long.' });
+    }
+
+    const cleanEmail = email.trim().toLowerCase();
+    const success = verifyAndResetPassword(cleanEmail, resetCode, newPassword);
+
+    if (!success) {
+      return res.status(400).json({ error: 'Invalid reset code. Please check the code and try again.' });
+    }
+
+    res.json({
+      success: true,
+      message: 'Password has been successfully updated! You can now sign in with your new password.'
+    });
+  } catch (error: any) {
+    console.error('Error in /api/auth/reset-password:', error);
+    res.status(400).json({ error: error.message || 'Failed to reset password.' });
+  }
+});
+
+// 6. RECORD FEATURE USAGE
+app.post('/api/auth/record-usage', authenticateUser, (req, res) => {
+  try {
+    const user = (req as any).user;
+    const updated = incrementUserUsage(user.id);
+    res.json({
+      success: true,
+      usageCount: updated?.usageCount || 0
+    });
+  } catch (error: any) {
+    res.status(500).json({ error: 'Failed to record usage' });
+  }
+});
+
+// 7. ADMIN: GET ALL USERS (PERSISTED DATABASE)
+app.get('/api/admin/users', requireAdmin, (req, res) => {
+  try {
+    const allUsers = getAllUsers();
+    res.json({
+      success: true,
+      users: allUsers.map(sanitizeUser)
+    });
+  } catch (error: any) {
+    console.error('Error in /api/admin/users:', error);
+    res.status(500).json({ error: error.message || 'Failed to fetch registered users' });
+  }
+});
+
+// 8. ADMIN: MANUALLY PROVISION USER
+app.post('/api/admin/users', requireAdmin, (req, res) => {
+  try {
+    const { name, email, password = 'PharmoraUser2026', phone, role, level, status = 'Active', isAdmin = false } = req.body;
+
+    if (!name || !email) {
+      return res.status(400).json({ error: 'Name and email are required.' });
+    }
+
+    const cleanEmail = email.trim().toLowerCase();
+    if (findUserByEmail(cleanEmail)) {
+      return res.status(400).json({ error: 'A user with this email address is already registered.' });
+    }
+
+    const newUser = createUser({
+      name: name.trim(),
+      email: cleanEmail,
+      password: password.trim(),
+      phone: phone ? phone.trim() : '',
+      role: role || 'Pharmacy Student',
+      level: level?.trim() || 'Final Year (Level 500)',
+      isAdmin: Boolean(isAdmin)
+    });
+
+    if (status !== 'Active') {
+      updateUserStatus(newUser.id, status);
+    }
+
+    res.status(201).json({
+      success: true,
+      user: sanitizeUser(newUser)
+    });
+  } catch (error: any) {
+    console.error('Error creating user via admin:', error);
+    res.status(400).json({ error: error.message || 'Failed to create user record' });
+  }
+});
+
+// 9. ADMIN: TOGGLE USER STATUS (ACTIVATE / SUSPEND)
+app.patch('/api/admin/users/:id/status', requireAdmin, (req, res) => {
+  try {
+    const { id } = req.params;
+    const { status } = req.body;
+
+    if (!['Active', 'Suspended', 'Pending Review'].includes(status)) {
+      return res.status(400).json({ error: 'Invalid status value.' });
+    }
+
+    const updated = updateUserStatus(id, status);
+    if (!updated) {
+      return res.status(404).json({ error: 'User not found.' });
+    }
+
+    res.json({
+      success: true,
+      user: sanitizeUser(updated)
+    });
+  } catch (error: any) {
+    console.error('Error updating user status:', error);
+    res.status(500).json({ error: error.message || 'Failed to update user status' });
+  }
+});
+
+// 10. ADMIN: DELETE USER RECORD
+app.delete('/api/admin/users/:id', requireAdmin, (req, res) => {
+  try {
+    const { id } = req.params;
+    const success = deleteUser(id);
+    if (!success) {
+      return res.status(404).json({ error: 'User not found.' });
+    }
+    res.json({ success: true, message: 'User record removed successfully.' });
+  } catch (error: any) {
+    console.error('Error deleting user:', error);
+    res.status(400).json({ error: error.message || 'Failed to delete user' });
+  }
 });
 
 // System instructions for standard pharmacy tutor assistant
