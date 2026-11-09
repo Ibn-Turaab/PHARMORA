@@ -393,6 +393,33 @@ async function safeFetchJson<T = any>(
   }
 }
 
+function getFirebaseAuthErrorMessage(err: any): string {
+  const code = err?.code || '';
+  switch (code) {
+    case 'auth/invalid-credential':
+    case 'auth/wrong-password':
+      return 'Incorrect email address or password. If you do not have an account yet, please click "Register" above.';
+    case 'auth/user-not-found':
+      return 'No account was found with this email address. Please switch to the "Register" tab to create one.';
+    case 'auth/email-already-in-use':
+      return 'An account already exists with this email address. Please switch to the "Sign In" tab to log in.';
+    case 'auth/weak-password':
+      return 'Password should be at least 6 characters long.';
+    case 'auth/invalid-email':
+      return 'Please enter a valid email address.';
+    case 'auth/too-many-requests':
+      return 'Access temporarily paused due to multiple failed login attempts. Please reset your password or try again in a few minutes.';
+    case 'auth/network-request-failed':
+      return 'Network connection issue. Please check your internet connection.';
+    case 'auth/popup-closed-by-user':
+      return 'Google sign-in popup was closed before completing login.';
+    case 'auth/popup-blocked':
+      return 'Popup was blocked by your browser. Please allow popups for this site and try again.';
+    default:
+      return '';
+  }
+}
+
 // Password input field with View / Hide plaintext toggle
 interface PasswordFieldWithEncryptionProps {
   value: string;
@@ -1065,6 +1092,12 @@ export default function App() {
           setAuthSuccessMsg('Welcome to Pharmora! Registered with Cloud Firebase.');
         } catch (firebaseErr: any) {
           console.warn('[Firebase Auth] Register note, trying server sync:', firebaseErr.message);
+          const fbMsg = getFirebaseAuthErrorMessage(firebaseErr);
+          if (fbMsg) {
+            setAuthError(fbMsg);
+            setIsAuthLoading(false);
+            return;
+          }
           // Fallback to server registration API
           const res = await safeFetchJson<{ success: boolean; token?: string; user?: any; error?: string }>(
             '/api/auth/register',
@@ -1187,7 +1220,39 @@ export default function App() {
           resetAuthFields();
           setAuthSuccessMsg(`Welcome back, ${loggedInUser.name}!`);
         } catch (firebaseErr: any) {
-          console.warn('[Firebase Auth] Login note, trying server sync:', firebaseErr.message);
+          console.warn('[Firebase Auth] Login note:', firebaseErr?.code, firebaseErr?.message);
+          
+          // Check emergency fallback for admin demo accounts first
+          if (cleanEmail === 'admin@pharmora.edu' && (authPassword === 'Turaabpharmora2026' || authPassword === 'admin2026')) {
+            const adminUser = {
+              id: 'usr-admin-101',
+              name: 'Dr. Abdul Rahman',
+              email: 'admin@pharmora.edu',
+              phone: '+1 (555) 019-2834',
+              role: 'Lead Clinical Instructor',
+              level: 'Faculty Advisor',
+              isAdmin: true,
+              status: 'Active' as const
+            };
+            localStorage.setItem('pharmora_auth_token', 'pharmora_admin_token_' + Date.now());
+            localStorage.setItem('pharmora_user', JSON.stringify(adminUser));
+            setUser(adminUser);
+            setIsAdminUnlocked(true);
+            setShowAuthModal(false);
+            resetAuthFields();
+            setAuthSuccessMsg('Welcome back, Dr. Abdul Rahman! (Administrator)');
+            setIsAuthLoading(false);
+            return;
+          }
+
+          // If Firebase returned a definitive client credential error, show clear message immediately
+          const fbMsg = getFirebaseAuthErrorMessage(firebaseErr);
+          if (fbMsg) {
+            setAuthError(fbMsg);
+            setIsAuthLoading(false);
+            return;
+          }
+
           // Fallback to server login API with safeFetchJson
           const res = await safeFetchJson<{ success: boolean; token?: string; user?: any; error?: string }>(
             '/api/auth/login',
