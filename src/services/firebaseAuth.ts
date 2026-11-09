@@ -4,6 +4,8 @@ import {
   signOut,
   sendPasswordResetEmail,
   onAuthStateChanged,
+  GoogleAuthProvider,
+  signInWithPopup,
   User as FirebaseUser
 } from 'firebase/auth';
 import {
@@ -232,6 +234,74 @@ export async function loginWithFirebase(
     userEmail: userDoc.email,
     action: 'User Logged In',
     category: 'Authentication'
+  });
+
+  return { user: userDoc };
+}
+
+/**
+ * Sign in or Register with Google using Firebase Authentication popup
+ */
+export async function loginWithGoogle(): Promise<{ user: UserDocument }> {
+  const provider = new GoogleAuthProvider();
+  provider.setCustomParameters({ prompt: 'select_account' });
+  const result = await signInWithPopup(auth, provider);
+  const fbUser = result.user;
+
+  const userDocRef = doc(db, 'users', fbUser.uid);
+  const docSnap = await getDoc(userDocRef);
+
+  let userDoc: UserDocument;
+  const isMaster = isDesignatedAdmin(fbUser.email);
+
+  if (docSnap.exists()) {
+    const d = docSnap.data();
+    userDoc = {
+      id: fbUser.uid,
+      uid: fbUser.uid,
+      name: d.name || fbUser.displayName || 'Healthcare Scholar',
+      email: fbUser.email || '',
+      phone: d.phone || fbUser.phoneNumber || '',
+      role: d.role || (isMaster ? 'admin' : 'Pharmacy Student'),
+      academicLevel: d.academicLevel || 'Final Year (Level 500)',
+      status: d.status || 'active',
+      savedNotesCount: d.savedNotesCount || 0,
+      completedFlashcards: d.completedFlashcards || 0,
+      activityCount: d.activityCount || 0,
+      createdAt: d.createdAt || new Date().toISOString()
+    };
+    // If designated admin, ensure admin role is enforced
+    if (isMaster && userDoc.role !== 'admin') {
+      userDoc.role = 'admin';
+      await updateDoc(userDocRef, { role: 'admin' }).catch(() => {});
+    }
+  } else {
+    // Brand new user signing in with Google
+    userDoc = {
+      id: fbUser.uid,
+      uid: fbUser.uid,
+      name: fbUser.displayName || fbUser.email?.split('@')[0] || 'Healthcare Scholar',
+      email: fbUser.email || '',
+      phone: fbUser.phoneNumber || '',
+      role: isMaster ? 'admin' : 'Pharmacy Student',
+      academicLevel: 'Final Year (Level 500)',
+      status: 'active',
+      savedNotesCount: 0,
+      completedFlashcards: 0,
+      activityCount: 0,
+      createdAt: new Date().toISOString()
+    };
+    await setDoc(userDocRef, userDoc);
+  }
+
+  // Log activity
+  logUserActivity({
+    userId: fbUser.uid,
+    userName: userDoc.name,
+    userEmail: userDoc.email,
+    action: 'Google Sign-In',
+    category: 'Authentication',
+    details: `Signed in via Google as ${userDoc.role}`
   });
 
   return { user: userDoc };
