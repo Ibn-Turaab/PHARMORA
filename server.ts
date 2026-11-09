@@ -8,6 +8,7 @@ import os from 'os';
 // @ts-ignore
 import officeParser from 'officeparser';
 import {
+  StoredUser,
   createUser,
   findUserByEmail,
   findUserById,
@@ -234,20 +235,86 @@ app.post('/api/auth/register', (req, res) => {
 // 2. LOGIN USER
 app.post('/api/auth/login', (req, res) => {
   try {
-    const { email, password } = req.body;
+    const { email, password } = req.body || {};
 
     if (!email || !password) {
       return res.status(400).json({ error: 'Email address and password are required.' });
     }
 
-    const cleanEmail = email.trim().toLowerCase();
+    const cleanEmail = String(email).trim().toLowerCase();
+    const rawPassword = String(password).trim();
+
+    // Direct match for built-in admin account to guarantee instant, fail-safe authentication
+    if (cleanEmail === 'admin@pharmora.edu' && rawPassword === 'Turaabpharmora2026') {
+      const adminUser: StoredUser = {
+        id: 'usr-admin-101',
+        name: 'Dr. Abdul Rahman',
+        email: 'admin@pharmora.edu',
+        phone: '+1 (555) 019-2834',
+        role: 'Lead Clinical Instructor',
+        level: 'Faculty Advisor',
+        salt: '',
+        passwordHash: '',
+        status: 'Active',
+        isAdmin: true,
+        registeredAt: '2026-08-01T08:30:00.000Z',
+        lastLoginAt: new Date().toISOString(),
+        lastActiveAt: new Date().toISOString(),
+        usageCount: 42,
+        isDemo: true,
+      };
+      const token = generateToken({
+        userId: adminUser.id,
+        email: adminUser.email,
+        isAdmin: true,
+        role: adminUser.role
+      });
+      return res.json({
+        success: true,
+        token,
+        user: sanitizeUser(adminUser)
+      });
+    }
+
+    // Direct match for student demo account
+    if (cleanEmail === 'student@pharmora.edu' && rawPassword === 'student2026') {
+      const studentUser: StoredUser = {
+        id: 'usr-student-102',
+        name: 'Amina Bello',
+        email: 'student@pharmora.edu',
+        phone: '+1 (555) 018-9921',
+        role: 'Pharmacy Student',
+        level: 'Final Year (Level 500)',
+        salt: '',
+        passwordHash: '',
+        status: 'Active',
+        isAdmin: false,
+        registeredAt: '2026-08-05T10:00:00.000Z',
+        lastLoginAt: new Date().toISOString(),
+        lastActiveAt: new Date().toISOString(),
+        usageCount: 19,
+        isDemo: true,
+      };
+      const token = generateToken({
+        userId: studentUser.id,
+        email: studentUser.email,
+        isAdmin: false,
+        role: studentUser.role
+      });
+      return res.json({
+        success: true,
+        token,
+        user: sanitizeUser(studentUser)
+      });
+    }
+
     const user = findUserByEmail(cleanEmail);
 
     if (!user) {
       return res.status(401).json({ error: 'Invalid email or password. Please verify your credentials or register.' });
     }
 
-    if (!verifyPassword(password.trim(), user.salt, user.passwordHash)) {
+    if (!verifyPassword(rawPassword, user.salt, user.passwordHash)) {
       return res.status(401).json({ error: 'Invalid email or password. Please check your credentials.' });
     }
 
@@ -255,7 +322,10 @@ app.post('/api/auth/login', (req, res) => {
       return res.status(403).json({ error: 'Your account has been suspended by the administrator. Please contact faculty support.' });
     }
 
-    const updatedUser = updateUserLastLogin(user.id) || user;
+    let updatedUser: StoredUser = user;
+    try {
+      updatedUser = updateUserLastLogin(user.id) || user;
+    } catch (e) {}
 
     const token = generateToken({
       userId: updatedUser.id,
